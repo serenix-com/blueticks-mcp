@@ -74,9 +74,9 @@ export function mapLoadOlderBody(a: LoadOlderArgs = {}): Record<string, unknown>
   return compact({ pages: a.pages, until_date: a.until_date });
 }
 
-export interface GroupGetOpts { include?: readonly string[]; }
+export interface GroupGetOpts extends EngineTargetArgs { include?: readonly string[]; }
 export function mapGroupGetQuery(opts?: GroupGetOpts): Record<string, unknown> {
-  return opts?.include?.length ? { include: opts.include.join(',') } : {};
+  return { ...(opts?.include?.length ? { include: opts.include.join(',') } : {}), ...mapEngineTarget(opts) };
 }
 
 export function mapBatchAcksBody(body: { message_keys: string[] }): { messageKeys: string[] } {

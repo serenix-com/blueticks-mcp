@@ -243,12 +243,13 @@ export const DEFAULT_TOOL_DESCRIPTIONS: Readonly<Record<UnsplitToolKey, string>>
     'WhatsApp groups on the connected engine.',
     'Actions:',
     '  - get: one group by group_id (e.g. 972...-12025550187@g.us): name, description, settings; include_participants adds the members.',
-    '  - create: a new group with name and participants (phone numbers). Returns participants[] inline. New groups default to announce=true (admins-only posting) and restrict=true (admins-only editing).',
+    '  - create: a new group with name and participants (phone numbers). Returns participants[] inline. A new group may come back open to all members (announce=false, restrict=false); to make it admins-only, follow with update settings={announce:true, restrict:true}.',
     '  - update: renames a group, sets settings.description, or changes settings.announce / settings.restrict.',
     "  - leave: ends the account's membership. WhatsApp has no group deletion; the group continues for its other members.",
     '  - get_picture: the group picture as a short-lived WhatsApp image url (null when none).',
     '  - set_picture: sets the group picture from picture_url (https) or picture_base64 (bare base64 + optional picture_mime_type, or a data: URL). Only group admins can when the group is admins-only-edit (403 not_authorized otherwise).',
     '  - remove_picture: removes the group picture. Gateway (Baileys) engine only: the Chrome extension cannot remove a picture (501 unsupported_command). Same admin rule.',
+    "Accounts with more than one WhatsApp number: every action takes `number` (or `from`) or `engine_id` to say which one acts.",
     "participant_count includes the owner. Adding the account's own number maps to the owner slot.",
   ].join('\n'),
 
@@ -449,7 +450,7 @@ export const DEFAULT_TOOL_GUIDANCE: Readonly<Record<DefaultToolKey, string>> = {
     '- Custom {tokens} in campaign text come from the audience contacts\' variables (audiences append_contacts).',
   ].join('\n'),
   groups: [
-    '- New groups are admins-only for posting and editing; to open them to all members, follow create with update settings={announce:false, restrict:false}.',
+    '- A new group may be open to all members; to make posting and editing admins-only, follow create with update settings={announce:true, restrict:true}.',
   ].join('\n'),
   engine: [
     '- logout and reload disrupt the WhatsApp connection; only run them when the user asks for it.',

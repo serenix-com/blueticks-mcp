@@ -234,7 +234,7 @@ const ResolveIdentityArgs = z
   .object({
     chat_id: ChatId,
     ids: z.array(z.string().min(3)).min(1).max(RESOLVE_IDENTITY_MAX_IDS)
-      .describe("The JIDs to resolve, e.g. `12025550178@lid` from a message's `mentionedJids` or `author`."),
+      .describe("The JIDs to resolve, e.g. `12025550167@lid` from a message's `mentionedJids` or `author`."),
   })
   .strict();
 
@@ -370,7 +370,7 @@ type ChatsInput =
   | ({ action: "send_message_poll" } & z.infer<typeof SendMessagePollArgs>)
   | ({ action: "send_button_reply" } & z.infer<typeof SendButtonReplyArgs>);
 
-function writeTarget(a: { engine?: 'gateway' | 'regular'; engine_id?: string; number?: string }): [] | [{ engine?: 'gateway' | 'regular'; engine_id?: string; number?: string }] {
+export function writeTarget(a: { engine?: 'gateway' | 'regular'; engine_id?: string; number?: string }): [] | [{ engine?: 'gateway' | 'regular'; engine_id?: string; number?: string }] {
   const t = compact({ engine: a.engine, engine_id: a.engine_id, number: a.number });
   return Object.keys(t).length === 0 ? [] : [t];
 }
@@ -380,7 +380,7 @@ function sameNumberSelector(a: string, b: string): boolean {
   return a.trim() === b.trim() || (/^\+?[\d\s-]+$/.test(a) && /^\+?[\d\s-]+$/.test(b) && digits(a) === digits(b));
 }
 
-function foldFromIntoNumber(input: { from?: string; number?: string }): ToolResult | undefined {
+export function foldFromIntoNumber(input: { from?: string; number?: string }): ToolResult | undefined {
   const { from } = input;
   if (from === undefined) return undefined;
   if (input.number !== undefined && !sameNumberSelector(input.number, from)) {

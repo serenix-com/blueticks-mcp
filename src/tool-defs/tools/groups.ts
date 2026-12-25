@@ -3,11 +3,20 @@ import type { BlueticksSurface } from "../surface";
 import { actionSchemaToJsonSchema } from "../schema";
 import { compact, isPlainRecord } from "../surface-mapping";
 import { toolErrorResult, type ToolResult } from "../errors";
+import { foldFromIntoNumber, writeTarget } from "./chats";
 
 const GroupId = z.string().min(3);
 
+const TargetArgs = {
+  from: z.string().trim().min(1).max(64).optional(),
+  number: z.string().trim().min(1).max(32).optional(),
+  engine: z.enum(["gateway", "regular"]).optional(),
+  engine_id: z.string().min(1).max(200).optional(),
+};
+
 const GetArgs = z
   .object({
+    ...TargetArgs,
     group_id: GroupId,
     include_participants: z.boolean().optional(),
   })
@@ -18,7 +27,7 @@ export function normalizeParticipants(value: unknown): unknown {
 }
 
 const CreateArgs = z
-  .object({ name: z.string().min(1), participants: z.array(z.string().min(3)).min(1) })
+  .object({ name: z.string().min(1), participants: z.array(z.string().min(3)).min(1), ...TargetArgs })
   .strict();
 const UpdateArgs = z
   .object({
@@ -32,27 +41,26 @@ const UpdateArgs = z
       })
       .strict()
       .optional(),
+    ...TargetArgs,
   })
   .strict();
 
 const LeaveArgs = z
   .object({
     group_id: GroupId,
-    from: z.string().trim().min(1).max(64).optional(),
-    number: z.string().trim().min(1).max(32).optional(),
-    engine: z.enum(["gateway", "regular"]).optional(),
-    engine_id: z.string().min(1).max(200).optional(),
+    ...TargetArgs,
   })
   .strict();
 
-const GetPictureArgs = z.object({ group_id: GroupId }).strict();
-const RemovePictureArgs = z.object({ group_id: GroupId }).strict();
+const GetPictureArgs = z.object({ group_id: GroupId, ...TargetArgs }).strict();
+const RemovePictureArgs = z.object({ group_id: GroupId, ...TargetArgs }).strict();
 const SetPictureArgs = z
   .object({
     group_id: GroupId,
     picture_url: z.string().url().refine((u) => u.startsWith("https://"), "picture_url must use https://").optional(),
     picture_base64: z.string().min(1).optional(),
     picture_mime_type: z.string().max(127).optional(),
+    ...TargetArgs,
   })
   .strict()
   .refine((v) => (v.picture_url !== undefined) !== (v.picture_base64 !== undefined), {
@@ -80,8 +88,8 @@ type GroupsInput =
 
 export type GroupsDispatchInput =
   | GroupsInput
-  | { action: "get" | "update"; group_id?: string }
-  | ({ action: "leave"; group_id?: string } & Partial<Omit<z.infer<typeof LeaveArgs>, "group_id">>);
+  | ({ action: "get" | "update" | "leave"; group_id?: string } & Partial<Omit<z.infer<typeof LeaveArgs>, "group_id">>
+      & Partial<Omit<z.infer<typeof UpdateArgs>, "group_id">>);
 
 export type GroupsToolClient = {
   groups: BlueticksSurface["groups"];
@@ -111,12 +119,13 @@ const groupsTool = {
     "  - create: create a new group with a name and a list of participant phone numbers (`participants` is required: an array of numbers, or one number as a string). Every number needs a leading + and the country code (e.g. +12025550109); bare digits and numbers with a leading 0 are rejected.",
     "  - update: rename a group, change its description (settings.description), or its admin/messaging settings",
     "  - get_picture: the group's current picture as a short-lived WhatsApp image url (`url` is null when the group has none)",
-    "  - set_picture: set the group picture from `picture_url` (https) or `picture_base64` (bare base64 with optional `picture_mime_type`, or a data: URL). Only group admins can when the group is admins-only-edit (the default for new groups); otherwise 403 not_authorized.",
+    "  - set_picture: set the group picture from `picture_url` (https) or `picture_base64` (bare base64 with optional `picture_mime_type`, or a data: URL). Only group admins can when the group is admins-only-edit; otherwise 403 not_authorized.",
     "  - remove_picture: remove the group picture. Baileys (gateway) engine only; the Chrome extension cannot remove a picture (501 unsupported_command). Same admin rule as set_picture.",
     "  - leave: cancel the authenticated user's membership. NOTE: WhatsApp has no \"destroy group\" — the group continues for any remaining members; only your membership ends.",
     "",
     "Notes:",
-    "  - Newly-created groups default to admins-only-post (announce=true) and admins-only-edit (restrict=true) — that's WAWeb's default. To open posting/editing to all members, follow create with `update settings={announce:false, restrict:false}`.",
+    "  - A newly-created group may be open to all members (announce=false, restrict=false). To make posting and editing admins-only, follow create with `update settings={announce:true, restrict:true}`.",
+    "  - On an account with several WhatsApp numbers, every action takes `number` (or `from`), `engine` or `engine_id` to say which one acts.",
     "  - participant_count includes the creator/owner. Inviting your own phone number deduplicates into the owner slot rather than adding a separate participant.",
     "  - `create` always returns participants[] inline so you can confirm membership immediately.",
     "",
@@ -156,17 +165,19 @@ const groupsTool = {
         return badRequestResult(`groups.${rawInput.action} needs a group_id (the group's @g.us id).`);
       }
       const input = rawInput;
+      const clash = foldFromIntoNumber(input);
+      if (clash) return clash;
       let data: unknown;
       switch (input.action) {
         case "get":
           if (input.include_participants) {
             const [group, participants] = await Promise.all([
-              client.groups.get(input.group_id),
-              client.chats.listParticipants(input.group_id),
+              client.groups.get(input.group_id, ...writeTarget(input)),
+              client.chats.listParticipants(input.group_id, ...writeTarget(input)),
             ]);
             data = { ...(isPlainRecord(group) ? group : {}), participants };
           } else {
-            data = await client.groups.get(input.group_id);
+            data = await client.groups.get(input.group_id, ...writeTarget(input));
           }
           break;
         case "create": {
@@ -180,23 +191,24 @@ const groupsTool = {
               createArgs.error.issues.map((i) => ({ path: i.path.join("."), code: i.code })),
             );
           }
-          data = await client.groups.create(createArgs.data);
+          data = await client.groups.create(createArgs.data, ...writeTarget(input));
           break;
         }
         case "update":
           data = await client.groups.update(
             input.group_id,
             compact({ name: input.name, settings: input.settings }),
+            ...writeTarget(input),
           );
           break;
         case "leave":
           data = await client.groups.leave(
             input.group_id,
-            compact({ engine: input.engine, engine_id: input.engine_id, number: input.from ?? input.number }),
+            compact({ engine: input.engine, engine_id: input.engine_id, number: input.number }),
           );
           break;
         case "get_picture":
-          data = await client.groups.getPicture(input.group_id);
+          data = await client.groups.getPicture(input.group_id, ...writeTarget(input));
           break;
         case "set_picture": {
           const src = SetPictureArgs.safeParse({
@@ -220,7 +232,7 @@ const groupsTool = {
           }
           const { picture_url, picture_base64, picture_mime_type } = src.data;
           if (picture_url) {
-            data = await client.groups.setPicture(input.group_id, { url: picture_url });
+            data = await client.groups.setPicture(input.group_id, { url: picture_url }, ...writeTarget(input));
           } else {
             const b64 = picture_base64 as string;
             const isDataUrl = b64.startsWith("data:");
@@ -228,12 +240,13 @@ const groupsTool = {
             data = await client.groups.setPicture(
               input.group_id,
               compact({ fileDataUrl: isDataUrl ? b64 : `data:${mime};base64,${b64}`, fileMimeType: picture_mime_type }),
+              ...writeTarget(input),
             );
           }
           break;
         }
         case "remove_picture":
-          data = await client.groups.removePicture(input.group_id);
+          data = await client.groups.removePicture(input.group_id, ...writeTarget(input));
           break;
       }
       return { content: [{ type: "text", text: JSON.stringify(data ?? {}) }] };

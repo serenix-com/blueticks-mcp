@@ -143,8 +143,8 @@ export class HttpTransport {
   patch(path: string, body: unknown, query?: RequestOptions["query"]): Promise<unknown> {
     return this.request("PATCH", path, { body, query });
   }
-  put(path: string, body: unknown): Promise<unknown> {
-    return this.request("PUT", path, { body });
+  put(path: string, body: unknown, query?: RequestOptions["query"]): Promise<unknown> {
+    return this.request("PUT", path, { body, query });
   }
   delete(path: string, query?: RequestOptions["query"]): Promise<unknown> {
     return this.request("DELETE", path, { query });

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Every `groups` action sends `number` / `from`, `engine` and `engine_id` to `/v1`. Before, only `leave` did, so an account with several WhatsApp numbers could not say which one acts. Tool definitions re-synced from the backend (serenix-com/Blueticks#1647).
+
 ## 1.4.6
 
 - The published package no longer ships source maps, and vendored sources carry no comments; example phone numbers are fictional.

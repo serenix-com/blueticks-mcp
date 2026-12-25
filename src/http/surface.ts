@@ -219,16 +219,17 @@ function engines(http: HttpTransport): BlueticksEnginesApi {
 function groups(http: HttpTransport): BlueticksGroupsApi {
   return {
     get: (groupId, opts) => http.get(`/v1/groups/${seg(groupId)}`, mapGroupGetQuery(opts)),
-    create: (body) => http.post("/v1/groups", body),
-    // PATCH answers with a status only; read the group back, as hosted does.
-    update: async (groupId, body) => {
-      await http.patch(`/v1/groups/${seg(groupId)}`, body);
-      return http.get(`/v1/groups/${seg(groupId)}`);
+    create: (body, target) => http.post("/v1/groups", body, { query: mapEngineTarget(target) }),
+    // PATCH answers with a status only; read the group back, as hosted does. Both calls go to the same number.
+    update: async (groupId, body, target) => {
+      const query = mapEngineTarget(target);
+      await http.patch(`/v1/groups/${seg(groupId)}`, body, query);
+      return http.get(`/v1/groups/${seg(groupId)}`, query);
     },
     leave: (groupId, target) => http.delete(`/v1/groups/${seg(groupId)}/members/me`, mapEngineTarget(target)),
-    getPicture: (groupId) => http.get(`/v1/groups/${seg(groupId)}/picture`),
-    setPicture: (groupId, body) => http.put(`/v1/groups/${seg(groupId)}/picture`, body),
-    removePicture: (groupId) => http.delete(`/v1/groups/${seg(groupId)}/picture`),
+    getPicture: (groupId, target) => http.get(`/v1/groups/${seg(groupId)}/picture`, mapEngineTarget(target)),
+    setPicture: (groupId, body, target) => http.put(`/v1/groups/${seg(groupId)}/picture`, body, mapEngineTarget(target)),
+    removePicture: (groupId, target) => http.delete(`/v1/groups/${seg(groupId)}/picture`, mapEngineTarget(target)),
   };
 }
 

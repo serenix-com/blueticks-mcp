@@ -6,7 +6,7 @@ import { findTool } from "../src/manifest";
 import { fakeFetch, type SeenRequest } from "./fake-fetch";
 
 const PHONE = "+12025550160";
-const NUMBER_ID = "0123456789abcdef01234567";
+const NUMBER_ID = "abcdefabcdefabcdefabcdef";
 const GROUP = "120363000000000001@g.us";
 
 async function call(input: Record<string, unknown>): Promise<SeenRequest[]> {
