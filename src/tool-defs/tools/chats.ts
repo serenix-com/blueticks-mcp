@@ -234,7 +234,7 @@ const ResolveIdentityArgs = z
   .object({
     chat_id: ChatId,
     ids: z.array(z.string().min(3)).min(1).max(RESOLVE_IDENTITY_MAX_IDS)
-      .describe("The JIDs to resolve, e.g. `12025550167@lid` from a message's `mentionedJids` or `author`."),
+      .describe("The JIDs to resolve, e.g. `12025550178@lid` from a message's `mentionedJids` or `author`."),
   })
   .strict();
 
