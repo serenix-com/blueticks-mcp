@@ -86,7 +86,9 @@ export function mapListMessagesQuery(a: ListMessagesArgs = {}): Record<string, u
     searchToken: a.query, queryAny: a.query_any, mime: a.mime, filenameContains: a.filename_contains,
     hasMedia: a.has_media, sender: a.sender, limit: a.limit, skip: cursorToSkip(a.cursor),
     order: modeToOrder(a.mode), since: a.since, until: a.until, messageTypes: a.message_types,
-    ...mapEngineTarget(a),
+    // #2066: the message reads take the engine target + number (numberId / phone) but NOT fanoutLimit (their query
+    // schema is strict and a read of one chat never fans out), so forward only those keys.
+    engine: a.engine, engineId: a.engine_id, ...mapNumberSelector(a.number),
   });
 }
 
@@ -144,8 +146,9 @@ export function mapChatsSendBody(body: unknown): Record<string, unknown> {
   if (engine_id !== undefined && out.engineId === undefined) out.engineId = engine_id;
   if (isPlainRecord(media)) {
     const m = media;
-    // url wins over data_base64 — forward only the winning source.
-    if (typeof m.url === 'string' && m.url.length > 0) out.mediaUrl = m.url;
+    // file_id wins over url, url over data_base64 — forward only the winning source.
+    if (typeof m.file_id === 'string' && m.file_id.length > 0) out.mediaFileId = m.file_id;
+    else if (typeof m.url === 'string' && m.url.length > 0) out.mediaUrl = m.url;
     else if (typeof m.data_base64 === 'string' && m.data_base64.length > 0) out.mediaBase64 = m.data_base64;
     if (m.kind !== undefined) out.mediaKind = m.kind;
     if (m.filename !== undefined) out.mediaFilename = m.filename;

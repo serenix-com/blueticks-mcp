@@ -133,7 +133,7 @@ const groupsTool = {
     "Create and manage WhatsApp groups via the connected engine.",
     "Available actions:",
     "  - get: retrieve a group by group_id (e.g. 972...-1597620113@g.us)",
-    "  - create: create a new group with a name and a list of participant phone numbers (`participants` is required: an array of numbers, or one number as a string)",
+    "  - create: create a new group with a name and a list of participant phone numbers (`participants` is required: an array of numbers, or one number as a string). Every number needs a leading + and the country code (e.g. +972544325389); bare digits and numbers with a leading 0 are rejected.",
     "  - update: rename a group, change its description (settings.description), or its admin/messaging settings",
     "  - get_picture: the group's current picture as a short-lived WhatsApp image url (`url` is null when the group has none)",
     "  - set_picture: set the group picture from `picture_url` (https) or `picture_base64` (bare base64 with optional `picture_mime_type`, or a data: URL). Only group admins can when the group is admins-only-edit (the default for new groups); otherwise 403 not_authorized.",

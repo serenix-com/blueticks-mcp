@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { UPLOAD_FILE_ID_PATTERN } from "../vendor/upload-file-id";
 import type { BlueticksSurface } from "../surface";
 import { actionSchemaToJsonSchema } from "../schema";
 import { toolErrorResult, type ToolResult } from "../errors";
@@ -15,6 +16,9 @@ const SendArgs = z
     media_mime_type: z.string().optional(),
     media_filename: z.string().optional(),
     media_caption: z.string().optional(),
+    // #1440 — a file uploaded through `create_upload`, sent without putting its bytes in the call.
+    file_id: z.string().regex(UPLOAD_FILE_ID_PATTERN).optional()
+      .describe('A file from create_upload (PUT its bytes first). Wins over media_url / media_base64.'),
     // BE#253 — participant JIDs to @mention in a group send. Sets the real
     // WhatsApp mention (highlight + notification); write the visible @name in `text`.
     mentions: z.array(z.string()).optional()
@@ -49,7 +53,7 @@ const SendArgs = z
       .min(1)
       .max(64)
       .optional()
-      .describe('WhatsApp number to send from (e.g. "+15550001234"). Must be a connected number: a match is honoured, a mismatch is rejected (409 SENDER_MISMATCH, naming the valid number) and nothing is sent. Omit for the default connection.'),
+      .describe('WhatsApp number to send from (e.g. "+15550001234"). Immediate sends: must be a connected number, a mismatch is rejected (409 SENDER_MISMATCH, naming the valid number) and nothing is sent. With send_at: must be one of the account\'s numbers; the message and every recurrence are sent only from it, and fail if it cannot send in time. The number must be connected through a Gateway or an up-to-date extension (5.9.86 or later). Omit for the default connection.'),
     // #1300 — agents only: the calendar event (organized by the owner) that holds the recipient's number. Required, and
     // checked server-side, when a scheduled agent run sends to a number outside its chat; ignored for everyone else.
     source_event_id: z.string().min(1).max(256).optional(),
@@ -59,6 +63,12 @@ const SendArgs = z
     reminder_kind: z.string().min(1).max(32).optional(),
     // #194 — display name for the recipient, shown in the scheduled-message
     // list. Optional; resolved automatically when omitted.
+    cancel_if_replied: z
+      .boolean()
+      .optional()
+      .describe(
+        'Follow-up that stands down when the recipient answers: if they reply before send_at, this message is cancelled and never sent. Requires send_at; not combined with recurrence.',
+      ),
     recipient_name: z
       .string()
       .min(1)
@@ -109,6 +119,14 @@ const UpdateArgs = z
   })
   .strict();
 
+const CreateUploadArgs = z
+  .object({
+    content_type: z.string().min(3).max(255).describe('MIME type of the file, e.g. application/pdf. The PUT must send exactly this Content-Type.'),
+    size_bytes: z.number().int().positive().describe('Exact size of the file in bytes (at most 16 MB).'),
+    filename: z.string().min(1).max(255).optional(),
+  })
+  .strict();
+
 // #1300: an agent's cancel-by-event (source_event_id) is handled in mcp/services/internal-api.ts from the flat registration
 // args, so the per-action schema (what ChatGPT's list is built from) stays exactly as it was: id required.
 const CancelArgs = z.object({ id: z.string() }).strict();
@@ -133,6 +151,7 @@ const actions = {
   update: UpdateArgs,
   cancel: CancelArgs,
   ack: AckArgs,
+  create_upload: CreateUploadArgs,
 };
 
 type MessagesInput =
@@ -141,17 +160,22 @@ type MessagesInput =
   | ({ action: "list" } & z.infer<typeof ListArgs>)
   | ({ action: "update" } & z.infer<typeof UpdateArgs>)
   | ({ action: "cancel" } & z.infer<typeof CancelArgs>)
-  | ({ action: "ack" } & z.infer<typeof AckArgs>);
+  | ({ action: "ack" } & z.infer<typeof AckArgs>)
+  | ({ action: "create_upload" } & z.infer<typeof CreateUploadArgs>);
 
 const messagesTool = {
   name: "scheduled_messages" as const,
   description: [
     "Send, list, edit, cancel, or look up the status of WhatsApp messages.",
     "Available actions:",
-    "  - send: send a message now (or schedule for later via send_at; add recurrence {frequency daily|weekly|monthly|yearly, interval?, by_weekday?, ends_after|ends_on, timezone?} to repeat it). Use",
+    "  - send: send a message now (or schedule for later via send_at; add recurrence {frequency daily|weekly|monthly|yearly, interval?, by_weekday?, ends_after|ends_on, timezone?} to repeat it; cancel_if_replied=true cancels a scheduled send if the recipient replies before send_at, e.g. a follow-up). Use",
     "    `text` for plain text, `media_url` for image/video/document, or",
     "    `poll: {question, options, allow_multiple?}` for a WhatsApp poll.",
     "    The three are mutually exclusive — exactly one of text/media/poll.",
+    "    A number that goes up by 1 with each repeat (\"instalment 20/119\", then 21/119…): write",
+    "    `{{n=20}}` in `text` where it goes (20 = the number in the FIRST message); every later",
+    "    message of the series gets the next number. Set ends_after to the messages left (119-20+1).",
+    "    If the series' text is edited later, the counting stops and the edited text is kept.",
     "    Optionally pass `recipient_name` to set the label shown in the",
     "    scheduled-message list; omit it to have it resolved automatically.",
     "  - get: retrieve a single message by id",
@@ -171,6 +195,10 @@ const messagesTool = {
     "    `text`, `media_url`, `media_caption`, `send_at` (any subset).",
     "  - cancel: cancel a queued message that hasn't dispatched yet.",
     "  - ack: batch lookup of delivery + read acknowledgements for up to 200 message keys",
+    "  - create_upload: get a link for a file too large to put in the call (content_type, size_bytes,",
+    "    filename?). PUT the raw bytes to `upload_url` with `headers`, then send with `file_id`.",
+    "    `read_url` downloads the file. The file is deleted 24 hours after this call, so a send",
+    "    scheduled later than that is refused.",
     "",
     "Identifier model (important for chaining send → ack):",
     "  - `id` is the internal Blueticks message id, returned by `send` and",
@@ -202,6 +230,7 @@ const messagesTool = {
     update: {},
     cancel: { destructiveHint: true },
     ack: { readOnlyHint: true },
+    create_upload: {},
   },
   parse(input: unknown): MessagesInput {
     const { action, ...args } = z.object({ action: z.string() }).passthrough().parse(input);
@@ -212,6 +241,7 @@ const messagesTool = {
       case "update": return { action, ...actions.update.parse(args) };
       case "cancel": return { action, ...actions.cancel.parse(args) };
       case "ack": return { action, ...actions.ack.parse(args) };
+      case "create_upload": return { action, ...actions.create_upload.parse(args) };
       default: throw new Error("Unsupported tool action");
     }
   },
@@ -225,6 +255,7 @@ const messagesTool = {
             text: input.text,
             media_url: input.media_url,
             ...(input.media_base64 !== undefined && { media_base64: input.media_base64 }),
+            ...(input.file_id !== undefined && { file_id: input.file_id }),
             ...(input.media_kind !== undefined && { media_kind: input.media_kind }),
             ...(input.media_mime_type !== undefined && { media_mime_type: input.media_mime_type }),
             ...(input.media_filename !== undefined && { media_filename: input.media_filename }),
@@ -243,9 +274,17 @@ const messagesTool = {
               : {}),
             send_at: input.send_at,
             ...(input.recurrence !== undefined && { recurrence: input.recurrence }),
+            ...(input.cancel_if_replied !== undefined && { cancel_if_replied: input.cancel_if_replied }),
             from: input.from,
             recipient_name: input.recipient_name,
             mentions: input.mentions,
+          });
+          break;
+        case "create_upload":
+          data = await client.messages.createUpload({
+            content_type: input.content_type,
+            size_bytes: input.size_bytes,
+            ...(input.filename !== undefined && { filename: input.filename }),
           });
           break;
         case "get":

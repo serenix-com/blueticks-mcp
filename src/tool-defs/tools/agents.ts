@@ -3,6 +3,7 @@ import type { BlueticksSurface } from "../surface";
 import { actionSchemaToJsonSchema } from "../schema";
 import { toolErrorResult, type ToolResult } from "../errors";
 import { TRANSCRIBE_LANG_VALUES } from "../backend-shims";
+import { TIK_ACCESSORIES, TIK_CATEGORIES, TIK_SHAPES } from "../backend-shims";
 
 const CreateArgs = z
   .object({
@@ -44,6 +45,10 @@ const CreateArgs = z
       .boolean()
       .optional()
       .describe("No effect for agent runs: they never get the account-wide chat list (session isolation). Resolve chat ids yourself and pass them in read_message_chat_ids."),
+    read_owner_self_chat: z
+      .boolean()
+      .optional()
+      .describe("Also let the agent read the OWNER's own self-chat (their note-to-self chat, where assets such as a pinned poster are kept): list messages and open a file only. Needs message reads on. Default false. Enforced server-side."),
     include_new_chats: z.boolean().optional().describe("Also respond to brand-new incoming chats. Default false."),
     voice_replies: z
       .boolean()
@@ -81,6 +86,104 @@ const CreateArgs = z
       .describe(
         "Chats the agent's REPLIES go to, INSTEAD of the chat that triggered it. Omit/empty = it replies in the triggering chat (the normal case). For 'every message from X goes to Y' set trigger_chat_ids:[X] and send_chat_ids:[Y]. Enforced by the Bridge — it cannot send anywhere else.",
       ),
+    send_scope: z
+      .enum(["same", "list", "all_except"])
+      .optional()
+      .describe(
+        '"same" = replies go to the chat that triggered it (send_chat_ids ignored). "list" = only to send_chat_ids. "all_except" = to any chat EXCEPT those in send_chat_ids. Omit: send_chat_ids alone decides (a list, or "same" when empty).',
+      ),
+    // ── POLICY SWITCHES (src/services/agent-capabilities/registry.ts — the one capability list) ──
+    follow_ups: z
+      .boolean()
+      .optional()
+      .describe("May SCHEDULE A LATER MESSAGE in the chat it serves (e.g. 'remind the customer tomorrow if they did not answer') or a note to the owner. Turn on for follow-up / reminder / 'check back later' jobs. Default false."),
+    qualify_leads: z
+      .boolean()
+      .optional()
+      .describe("May MARK the chat it serves as a SALES LEAD with the details it collected (shown to the owner as leads). Turn on for sales / lead-qualification agents. Default false."),
+    lead_definition: z
+      .string()
+      .max(1000)
+      .optional()
+      .describe("With qualify_leads: what a good lead is for this owner, in their words (e.g. 'wants a quote this month, budget over 5,000'). '' clears it."),
+    lead_fields: z
+      .array(z.string().min(1).max(40))
+      .max(5)
+      .optional()
+      .describe("With qualify_leads: up to 5 details to collect for each lead (e.g. ['budget','city','move date']). Replaces the list."),
+    flag_attention: z
+      .boolean()
+      .optional()
+      .describe("May FLAG a chat that needs the owner personally (an angry customer, a question it cannot answer, a deal to close) so it shows on the owner's list. Default false."),
+    common_groups: z
+      .boolean()
+      .optional()
+      .describe("May look up which of the owner's WhatsApp groups the person it is talking to is also in (e.g. 'members of my running club get a discount'). Default false."),
+    send_to_new_numbers: z
+      .boolean()
+      .optional()
+      .describe("Scheduled runs may write to phone numbers that are not yet a chat (e.g. appointment reminders to numbers from the owner's calendar). Only on accounts where this is enabled; elsewhere it is refused and the result says so. Default false."),
+    quiet_hours: z
+      .object({
+        tz: z.string().describe("IANA time zone, e.g. 'Asia/Jerusalem' (the user's own unless they named another)."),
+        windows: z
+          .array(
+            z.object({
+              days: z.array(z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])).min(1),
+              from: z.string().describe("HH:mm, 24h, start (inclusive)."),
+              to: z.string().describe("HH:mm, 24h, end (exclusive). Earlier than from = runs past midnight."),
+            }),
+          )
+          .max(14),
+      })
+      .nullable()
+      .optional()
+      .describe("Times the agent stays SILENT (messages that arrive then are not answered, no away message), e.g. Shabbat or nights. null or windows [] turns it off. Replaces the current setting."),
+    calendar_reminders: z
+      .object({
+        enabled: z.boolean().optional().describe("false pauses the reminders but keeps their settings. Default true."),
+        send_hour: z.number().int().min(0).max(23).optional().describe("Hour (0-23, the calendar's time zone) the evening reminder for tomorrow's appointments goes out."),
+        follow_up_hour: z.number().int().min(0).max(23).optional().describe("Hour (0-23) of the next-morning follow-up to people who did not answer the reminder."),
+        follow_up_minute: z.number().int().min(0).max(59).optional(),
+        reminder_text: z.string().max(1000).optional().describe("The reminder message. Placeholders: {firstName} {date} {dateLong} {time} {title} {address}. Absent = the built-in text."),
+        follow_up_text: z.string().max(1000).optional().describe("The follow-up message (same placeholders). Absent = the built-in text."),
+        name_language: z.enum(["as_saved", "he"]).optional().describe("{firstName} as saved in WhatsApp (as_saved) or written in Hebrew letters (he)."),
+      })
+      .nullable()
+      .optional()
+      .describe("Appointment reminders from the agent's Google Calendar: the evening before, it messages each of tomorrow's attendees, and follows up the next morning with those who did not answer. Needs the Google Calendar app connected to the agent (mcp_servers). null turns them off."),
+    media_asset_upload_ids: z
+      .array(
+        z.object({
+          upload_id: z.string().min(1).describe("The upload_id of an ATTACHED image (jpeg/png/webp)."),
+          name: z.string().max(80).optional().describe("What the image is, e.g. 'Price list'. Default: the file name."),
+          description: z.string().max(300).optional().describe("When to send it, in the user's words, e.g. 'when someone asks for prices'."),
+        }),
+      )
+      .max(10)
+      .optional()
+      .describe("ATTACHED images the agent may SEND to customers (product photos, a price list, a menu). Each is added to the agent's image library; the agent sends one when it helps. Not for images that only explain the task."),
+    remove_media_asset_ids: z
+      .array(z.string().min(1))
+      .optional()
+      .describe("Image-library ids (`assets/<id>` without the prefix, from action get) to remove from the agent."),
+    tik: z
+      .object({
+        handle: z.string().optional().describe("The public handle: 3-24 lowercase letters, digits and dashes, starting with a letter."),
+        name: z.string().optional(),
+        profession: z.string().optional(),
+        tagline: z.string().optional(),
+        bio: z.string().optional(),
+        services: z.array(z.string()).min(1).max(3).optional(),
+        category: z.enum(TIK_CATEGORIES).optional(),
+        color: z.string().optional().describe("#RRGGBB"),
+        shape: z.enum(TIK_SHAPES).optional(),
+        accessory: z.enum(TIK_ACCESSORIES).optional(),
+        starter: z.string().optional().describe("The first message a visitor sends, e.g. 'Hi, I need a quote'."),
+        published: z.boolean().optional().describe("true = list it in the public Tiks directory (after our review). Needs the owner's own consent to show the WhatsApp number publicly, which they give in the Form; without it the profile is saved unlisted and the result says so."),
+      })
+      .optional()
+      .describe("The agent's public profile in the Tiks directory. Only the fields passed change; a first profile is drafted from the agent's name and instructions and these fields override it."),
     knowledge_text: z.string().optional().describe("Reference/business facts the agent should know (stored in its knowledge base, not the prompt)."),
     // ── DEPRECATED — accept-and-strip for ONE release ────────────────────────
     // customer_level / timeout_minutes were removed from the schema (v2 never
@@ -175,6 +278,12 @@ const CreateArgs = z
       .describe(
         "The operator group/chat where the agent posts notices and questions and takes start/stop/continue commands (a real chat id you resolved). NEVER put it in trigger_chat_ids, send_chat_ids or read_message_chat_ids — it is not a customer chat. null clears it.",
       ),
+    staff_chat_ids: z
+      .array(z.string())
+      .optional()
+      .describe(
+        "Staff chats (max 5): the business's own team chats (a person or a group) the agent may also message in the same turn as its reply, e.g. alerting a team group when a customer books. Each one is a chat the user already has in WhatsApp; the operator chat and chats the user has never chatted with are refused. At most 2 staff messages go out per turn. Replaces the current list; [] turns it off.",
+      ),
     enabled: z
       .boolean()
       .optional()
@@ -227,6 +336,9 @@ const CreateArgs = z
       ),
   })
   .strict();
+
+/** Every arg the builder can pass on create — the capability registry's tests check it names only these. */
+export const AGENT_CREATE_ARG_NAMES: readonly string[] = Object.keys(CreateArgs.shape);
 
 const UpdateArgs = CreateArgs.omit({ client_id: true, label: true, identity_prompt: true })
   .extend({

@@ -28,6 +28,23 @@ function pad2(n: number): string {
  * offset-bearing local ISO), while keeping the UTC `iso`/`unix_ms` for any
  * absolute-time math. Pure over an injected `now` + `tz` so it's unit-testable.
  */
+const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+
+/**
+ * A tool result with every UTC instant ("2026-11-22T22:40:44.000Z") rewritten as the same instant on the clock of
+ * `tz`, offset included ("2026-11-23T00:40:44+02:00"), so a reader that copies the hour and the day copies the
+ * local ones. Only whole-string ISO instants are touched; a paging cursor is left as it is. Pure.
+ */
+export function withLocalTimes<T>(data: T, tz: string): T {
+  const walk = (value: unknown, key: string): unknown => {
+    if (typeof value === 'string') return UTC_INSTANT.test(value) && !/cursor/i.test(key) ? buildCurrentDateTime(new Date(value), tz).local_iso : value;
+    if (Array.isArray(value)) return value.map((v) => walk(v, key));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, k)]));
+    return value;
+  };
+  return walk(data, '') as T;
+}
+
 export function buildCurrentDateTime(now: Date, tz: string = DEFAULT_USER_TIMEZONE) {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
@@ -88,7 +105,7 @@ export function buildCurrentDateTime(now: Date, tz: string = DEFAULT_USER_TIMEZO
     // "this weekend", weekday names, etc.
     local_iso: `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${offsetStr}`,
     local_date: localDate,
-    weekday: parts.weekday,
+    weekday: parts.weekday ?? '',
     timezone: tz,
     offset_minutes: offsetMinutes,
     // Pre-derived relative windows — copy these verbatim, do NOT re-derive.

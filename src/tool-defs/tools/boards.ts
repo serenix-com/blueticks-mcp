@@ -5,6 +5,19 @@ import { compact } from "../surface-mapping";
 import { toolErrorResult, type ToolResult } from "../errors";
 
 const BoardId = z.string().min(1);
+// A board id is a 24-char hex ObjectId from list_boards. Anything else (a WhatsApp group/chat id or a phone, which
+// models do pass) used to reach Mongoose and surface as a CastError → internal_error/500 (#1103).
+const BOARD_ID_PATTERN = /^[a-f\d]{24}$/i;
+
+function badBoardId(input: { board_id?: unknown }): ToolResult | null {
+  const id = input.board_id;
+  if (typeof id === "string" && BOARD_ID_PATTERN.test(id.trim())) return null;
+  const message =
+    typeof id === "string" && id.trim() !== ""
+      ? "board_id must be a board id (24 hex characters) returned by boards.list_boards. A chat id, group id or phone number is not a board id."
+      : "boards needs a board_id (24 hex characters) returned by boards.list_boards.";
+  return toolErrorResult({ statusCode: 400, code: "bad_request", message, details: [{ path: "board_id", code: "invalid_board_id", message }] });
+}
 const ItemId = z.string().min(1);
 
 // Custom cell values keyed by column TITLE (e.g. "Source", "Company", "Value").
@@ -190,6 +203,10 @@ const boardsTool = {
         );
       }
       const boards = client.boards;
+      if (input.action !== "list_boards" && input.action !== "create_board") {
+        const bad = badBoardId(input);
+        if (bad) return bad;
+      }
       let data: unknown;
       switch (input.action) {
         case "list_boards":

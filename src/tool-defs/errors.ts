@@ -15,6 +15,7 @@ import { z } from "zod";
 import { POLICY_DENY_CODES } from "./backend-shims";
 import { classifyMcpError, type McpErrorCode } from "./error-codes";
 import { REASON_STATUSES, reasonForThrown, slugOfCustomMessage } from "./error-reason";
+import { ALWAYS_ON_RESUME, ALWAYS_ON_STOPPED_WHY, type AlwaysOnStoppedCause } from "./vendor/always-on-stopped";
 
 /** The image types an MCP image block may carry (#914): the bytes are sniffed, never the header. Single source. */
 export const TOOL_IMAGE_MIMES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
@@ -95,23 +96,139 @@ export const NO_ENGINE_CONNECTED = "no_engine_connected";
  */
 export type NoEngineReason = "no_engine" | "gateway_reconnecting";
 
-const NO_ENGINE_MESSAGES: Record<NoEngineReason, string> = {
-  no_engine:
-    `No WhatsApp is connected to this Blueticks account. Tell the user to connect it at ${CONNECT_WHATSAPP_URL} ` +
-    `(Gateway, or the Chrome extension with web.whatsapp.com open), then try again.`,
-  gateway_reconnecting:
-    `The user's WhatsApp Gateway is reconnecting and is not online yet. ` +
-    `Retry in a minute; if it keeps failing, tell the user to check it at ${CONNECT_WHATSAPP_URL}.`,
-};
+/** The model-facing line of a no-engine result. `no_engine` invites no retry: nothing changes until the user connects. */
+export function noEngineMessage(reason: NoEngineReason, connectUrl: string = CONNECT_WHATSAPP_URL): string {
+  return reason === "no_engine"
+    ? `No WhatsApp is connected to this Blueticks account. Tell the user to connect it at ${connectUrl} ` +
+        `(by a code from their phone, or the Chrome extension with web.whatsapp.com open), and wait until they say it is connected.`
+    : `The user's WhatsApp Gateway is reconnecting and is not online yet. ` +
+        `Retry in a minute; if it keeps failing, tell the user to check it at ${connectUrl}.`;
+}
 
-export function noEngineConnectedResult(reason: NoEngineReason = "no_engine"): ToolResult {
-  return wrap({
+/**
+ * First-run (DEV-O): an MCP user (Claude, ChatGPT) with nothing connected gets no other onboarding than this error, and
+ * models kept firing the same failing call (prod 12-15: 30 `chats.search` in 35 s; 50 reads fanned out in 45 s). So the
+ * no-engine answer carries, as data the model relays: the one link that connects, what it takes, what works meanwhile,
+ * and an explicit "do not retry". The OAuth server fills `onboarding` from the account (its own connect page, whether
+ * the free trial can be claimed); without it (the standalone server) the generic page is used.
+ */
+export interface NoEngineOnboarding {
+  /** The page that connects WhatsApp for THIS account. */
+  connectUrl: string;
+  /** The always-on (code) way's free trial can be claimed now, and its length. Absent: not known. */
+  trial?: { available: boolean; days: number };
+}
+
+/** What works with nothing connected: account data in the database (btgpt/whatsapp-connection.ts ACCOUNT_TOOLS). */
+export const WORKS_WITHOUT_WHATSAPP =
+  "Scheduled messages (list, edit, cancel; a new one is saved and is sent only once WhatsApp is connected), " +
+  "campaigns (list, pause, cancel), audiences (contact lists), task boards, agents, and the current time.";
+
+const NO_ENGINE_NEXT_STEP =
+  "Nothing was done. Do NOT retry this call, and do not call any other " +
+  "chat, contact, group or send tool in this conversation: every one fails the same way until the user connects WhatsApp. " +
+  "Tell the user `user_message` in their own language, with `connect_url` as a link on its own line, then stop and wait. " +
+  "When they say it is connected, check the connection status once (engine status / get_connection_status), then go on; " +
+  "right after a new link their chats can take a few minutes to load. " +
+  "Meanwhile you may still use what `works_without_whatsapp` lists.";
+
+function noEngineUserMessage(o: NoEngineOnboarding): string {
+  const trial = !o.trial
+    ? ""
+    : o.trial.available
+      ? ` Linking with a code is the always-on way (no computer needed); it starts with a free ${o.trial.days}-day Pro trial.`
+      : " Linking with a code is the always-on way (no computer needed); it needs the Pro plan or its free trial.";
+  return (
+    "Your WhatsApp isn't connected to Blueticks yet, so I can't reach your chats. Connecting takes about a minute: open the link below. " +
+    "On a phone, choose to link with a code: WhatsApp gives you a place to type it (Linked devices > Link a device > Link with phone number instead), no QR scan needed. " +
+    "On a computer you can also use the free Blueticks Chrome extension with WhatsApp Web open." +
+    trial +
+    " If you connected it before, it is offline now: open WhatsApp Web in that Chrome, or reconnect at the same link."
+  );
+}
+
+/** The no-engine body an MCP client (an owner at a keyboard) gets: the code and message as before, plus the onboarding. */
+export function noEngineBody(reason: NoEngineReason = "no_engine", onboarding?: NoEngineOnboarding): Record<string, unknown> {
+  const o: NoEngineOnboarding = onboarding ?? { connectUrl: CONNECT_WHATSAPP_URL };
+  const base = { status: 503, code: NO_ENGINE_CONNECTED, reason, connect_url: o.connectUrl };
+  if (reason === "gateway_reconnecting") {
+    return {
+      ...base,
+      message: noEngineMessage("gateway_reconnecting", o.connectUrl),
+      retryable: true,
+      retry_after_sec: 60,
+      next_step: "Retry at most once, after about a minute. If it still fails, tell the user their WhatsApp Gateway is reconnecting and to check it at `connect_url`; do not keep retrying.",
+    };
+  }
+  return {
+    ...base,
+    message: noEngineMessage("no_engine", o.connectUrl),
+    retryable: false,
+    user_message: noEngineUserMessage(o),
+    takes: "about a minute",
+    works_without_whatsapp: WORKS_WITHOUT_WHATSAPP,
+    next_step: NO_ENGINE_NEXT_STEP,
+  };
+}
+
+export function noEngineConnectedResult(reason: NoEngineReason = "no_engine", onboarding?: NoEngineOnboarding): ToolResult {
+  return wrap(noEngineBody(reason, onboarding));
+}
+
+/**
+ * DEV-AN: the owner's always-on connection (the Gateway) was switched off by the licence check because the free week of
+ * Pro, or the Pro plan, ended (btgpt/whatsapp-connection.ts `ownerGatewayLicenseBlock`). Connecting or reconnecting
+ * cannot bring it back without Pro, so this answer gives the cause and the plan page instead of the connect onboarding.
+ * Backward compatible: the same `code` (clients and the failure analytics branch on it); `reason: 'always_on_stopped'`
+ * and `cause` say what happened; `connect_url` carries the plan page too, so a client that links `connect_url` links
+ * the page that brings it back.
+ */
+export const ALWAYS_ON_STOPPED_REASON = "always_on_stopped";
+
+export interface AlwaysOnStopped {
+  cause: AlwaysOnStoppedCause;
+  /** The owner's plan page (where Pro is bought). */
+  planUrl: string;
+}
+
+const ALWAYS_ON_STOPPED_NEXT_STEP =
+  "Nothing was done. Do NOT retry this call, and do not call any other chat, contact, group or send tool in this " +
+  "conversation: every one fails the same way until the owner continues with Pro. Connecting WhatsApp again cannot " +
+  "help, so never suggest it. Tell the user `user_message` in their own language, with `plan_url` as a link " +
+  "on its own line, then stop. Meanwhile you may still use what `works_without_whatsapp` lists.";
+
+/** What works meanwhile, for a licence-blocked owner: a new scheduled message waits for the always-on connection, not for a "connect". */
+const WORKS_WHILE_ALWAYS_ON_STOPPED =
+  "Scheduled messages (list, edit, cancel; a new one is saved but is not sent while the always-on connection is stopped), " +
+  "campaigns (list, pause, cancel), audiences (contact lists), task boards, agents, and the current time.";
+
+function alwaysOnStoppedUserMessage(s: AlwaysOnStopped): string {
+  return (
+    `${ALWAYS_ON_STOPPED_WHY[s.cause]} I can't reach your chats, and scheduled messages are not sent while it is stopped. ` +
+    `${ALWAYS_ON_RESUME} The free Blueticks Chrome extension still works on a computer while WhatsApp Web is open there.`
+  );
+}
+
+export function alwaysOnStoppedBody(s: AlwaysOnStopped): Record<string, unknown> {
+  return {
     status: 503,
     code: NO_ENGINE_CONNECTED,
-    reason,
-    message: NO_ENGINE_MESSAGES[reason],
-    connect_url: CONNECT_WHATSAPP_URL,
-  });
+    reason: ALWAYS_ON_STOPPED_REASON,
+    cause: s.cause,
+    plan_url: s.planUrl,
+    connect_url: s.planUrl,
+    message:
+      `${ALWAYS_ON_STOPPED_WHY[s.cause]} Connecting again cannot help without Pro. ` +
+      `Tell the user to continue with Pro at ${s.planUrl} to bring it back.`,
+    retryable: false,
+    user_message: alwaysOnStoppedUserMessage(s),
+    works_without_whatsapp: WORKS_WHILE_ALWAYS_ON_STOPPED,
+    next_step: ALWAYS_ON_STOPPED_NEXT_STEP,
+  };
+}
+
+export function alwaysOnStoppedResult(s: AlwaysOnStopped): ToolResult {
+  return wrap(alwaysOnStoppedBody(s));
 }
 
 /**
@@ -153,8 +270,102 @@ export function agentNoEngineBody(reason: NoEngineReason): AgentNoEngineBody {
   };
 }
 
+/**
+ * #995 — `engine.status` with an empty engine list. The tool itself can only say "none online" (an empty list is also what
+ * a restarting Gateway or an unreachable broker produces), so it emits `none_online`; the MCP service then resolves
+ * the real cause and swaps in one of the other reasons.
+ */
+export type EngineStatusNoneReason = NoEngineReason | "none_online" | "presence_unknown";
+
+export interface EngineStatusNoneBody {
+  connected: false;
+  engines: [];
+  reason: EngineStatusNoneReason;
+  /** Owner-facing (an MCP client's user at a keyboard), or the neutral line. */
+  message?: string;
+  /** Safe to say as is: an agent's chat line, or (MCP client, nothing connected) the onboarding to relay. */
+  user_message?: string;
+  /** Agent sessions only: for the owner, never the contact. */
+  owner_action?: string;
+  connect_url?: string;
+  report_gap?: false;
+  /** MCP client, nothing connected (DEV-O): what works meanwhile and what to do next. */
+  takes?: string;
+  works_without_whatsapp?: string;
+  next_step?: string;
+}
+
+const ENGINE_STATUS_NONE_ONLINE = "No WhatsApp engine is online for this account right now.";
+const ENGINE_STATUS_UNKNOWN =
+  "Could not check whether a WhatsApp engine is online right now. Do not tell the user it is disconnected; try again shortly.";
+
+export function engineStatusNoneBody(reason: EngineStatusNoneReason, agent = false, onboarding?: NoEngineOnboarding): EngineStatusNoneBody {
+  const base: Pick<EngineStatusNoneBody, "connected" | "engines"> = { connected: false, engines: [] };
+  if (reason === "none_online") return { ...base, reason, message: ENGINE_STATUS_NONE_ONLINE };
+  if (reason === "presence_unknown") {
+    return agent
+      ? { ...base, reason, user_message: "I can't check WhatsApp right now, so I can't do this at the moment.", report_gap: false }
+      : { ...base, reason, message: ENGINE_STATUS_UNKNOWN };
+  }
+  if (agent) {
+    const a = agentNoEngineBody(reason);
+    return { ...base, reason, user_message: a.user_message, owner_action: a.owner_action, connect_url: a.connect_url, report_gap: false };
+  }
+  const b = noEngineBody(reason, onboarding);
+  const str = (k: string): string | undefined => (typeof b[k] === "string" ? (b[k] as string) : undefined);
+  if (reason === "gateway_reconnecting") return { ...base, reason, message: str("message"), connect_url: str("connect_url") };
+  // A status check is the place to learn how to connect: the same onboarding as the failed call, but it is not an error.
+  return {
+    ...base,
+    reason,
+    message: str("message"),
+    connect_url: str("connect_url"),
+    user_message: str("user_message"),
+    takes: str("takes"),
+    works_without_whatsapp: str("works_without_whatsapp"),
+    next_step: "Tell the user `user_message` in their own language, with `connect_url` as a link on its own line. Do not call chat, contact, group or send tools until they say it is connected; then check this status once.",
+  };
+}
+
 export function agentNoEngineResult(reason: NoEngineReason): ToolResult {
   return { isError: true, content: [{ type: "text", text: JSON.stringify(agentNoEngineBody(reason)) }] };
+}
+
+/** DEV-AN: the agent's no-engine answer for a licence-blocked owner. The contact line is the same neutral one. */
+export function agentAlwaysOnStoppedBody(cause: AlwaysOnStoppedCause, planUrl: string): Record<string, unknown> {
+  return {
+    status: 503,
+    code: NO_ENGINE_CONNECTED,
+    reason: ALWAYS_ON_STOPPED_REASON,
+    cause,
+    user_message: AGENT_NO_ENGINE_USER_MESSAGE,
+    owner_action: `${ALWAYS_ON_STOPPED_WHY[cause]} ${ALWAYS_ON_RESUME} ${planUrl}`,
+    plan_url: planUrl,
+    connect_url: planUrl,
+    report_gap: false,
+  };
+}
+
+export function agentAlwaysOnStoppedResult(cause: AlwaysOnStoppedCause, planUrl: string): ToolResult {
+  return { isError: true, content: [{ type: "text", text: JSON.stringify(agentAlwaysOnStoppedBody(cause, planUrl)) }] };
+}
+
+/** DEV-AN: `engine.status` with nothing online for a licence-blocked owner: the cause, not the connect onboarding. */
+export function engineStatusAlwaysOnStoppedBody(s: AlwaysOnStopped, agent = false): Record<string, unknown> {
+  const base = { connected: false, engines: [], reason: ALWAYS_ON_STOPPED_REASON, cause: s.cause, plan_url: s.planUrl };
+  if (agent) {
+    const a = agentAlwaysOnStoppedBody(s.cause, s.planUrl);
+    return { ...base, user_message: a.user_message, owner_action: a.owner_action, connect_url: s.planUrl, report_gap: false };
+  }
+  const b = alwaysOnStoppedBody(s);
+  return {
+    ...base,
+    message: b.message,
+    connect_url: s.planUrl,
+    user_message: b.user_message,
+    works_without_whatsapp: b.works_without_whatsapp,
+    next_step: "Tell the user `user_message` in their own language, with `plan_url` as a link on its own line. Connecting WhatsApp again cannot help, so never suggest it, and do not call chat, contact, group or send tools.",
+  };
 }
 
 /** `data.code` of a Feathers-shaped error: the engine / dispatch code callEngineTool attaches. */
@@ -175,6 +386,19 @@ function isNoEngineOnline(err: unknown): boolean {
   return dataCodeOf(err) === "no_engine_online";
 }
 
+/**
+ * DEV-BD: engine-dispatch stamps `data.engineLinkDown` on a `no_engine_online` refusal when engines WERE online but
+ * each said its WhatsApp is down (logged out / stream disconnected), so the #2329 router dispatched nothing. That is
+ * an engine-not-ready state, not "no engine": answer it as such. Undefined for a truly absent engine.
+ */
+function engineLinkDownReason(err: unknown): EngineNotReadyReason | undefined {
+  if (!isNoEngineOnline(err)) return undefined;
+  const data = (err as { data?: unknown }).data;
+  const v: unknown = data && typeof data === "object" ? (data as { engineLinkDown?: unknown }).engineLinkDown : undefined;
+  if (v === undefined || v === null) return undefined;
+  return v === "logged_out" ? "unpaired" : v === "disconnected" ? "disconnected" : "unknown";
+}
+
 /** An engine IS online but its WhatsApp is not ready: unpaired / QR showing / still syncing. */
 export const ENGINE_NOT_READY = "engine_not_ready";
 
@@ -184,7 +408,7 @@ export const ENGINE_TIMEOUT = "engine_timeout";
 /** The retry hint for a transient engine state (sync in progress, a slow engine). */
 export const ENGINE_RETRY_AFTER_SEC = 60;
 
-export type EngineNotReadyReason = "unpaired" | "syncing" | "unknown";
+export type EngineNotReadyReason = "unpaired" | "syncing" | "disconnected" | "unknown";
 
 /** WhatsApp Web `AppState.state` values that mean "no linked device" (QR showing or expired). */
 const UNPAIRED_STATES: ReadonlySet<string> = new Set(["UNPAIRED", "UNPAIRED_IDLE"]);
@@ -213,6 +437,10 @@ const ENGINE_NOT_READY_MESSAGES: Record<EngineNotReadyReason, string> = {
   syncing:
     `WhatsApp is connected but still syncing, so this could not be done yet. ` +
     `Retry in about ${ENGINE_RETRY_AFTER_SEC} seconds.`,
+  disconnected:
+    `The Blueticks engine is online but its WhatsApp lost its connection (usually the phone or the computer is offline), ` +
+    `so this could not be done. Retry in about ${ENGINE_RETRY_AFTER_SEC} seconds; if it keeps failing, tell the user to ` +
+    `check that their phone is online and WhatsApp Web is open and connected (${CONNECT_WHATSAPP_URL}).`,
   unknown:
     `WhatsApp is connected to Blueticks but not ready right now. Retry in about ${ENGINE_RETRY_AFTER_SEC} seconds; ` +
     `if it keeps failing, tell the user to check their connection at ${CONNECT_WHATSAPP_URL}.`,
@@ -309,6 +537,25 @@ export function sendInFlightResult(retryAfterSec: number): ToolResult {
   });
 }
 
+/** #2157 — the engine could not fetch a send's media in time; nothing was sent. */
+export const MEDIA_UNREACHABLE = "media_unreachable";
+
+function isMediaUnreachable(err: unknown): boolean {
+  return isFeathersErrorLike(err) && err.code === 502 && dataCodeOf(err) === MEDIA_UNREACHABLE;
+}
+
+export function mediaUnreachableResult(): ToolResult {
+  return wrap({
+    status: 502,
+    code: MEDIA_UNREACHABLE,
+    reason: MEDIA_UNREACHABLE,
+    message:
+      `Nothing was sent: the WhatsApp engine could not fetch the message's media in time. ` +
+      `Retry the same call. If the user gave a media URL, check that it is reachable.`,
+    sent: false,
+  });
+}
+
 /**
  * The `code` / `status` / `reason` of an error ToolResult, for analytics (#496). Reads both
  * the toolErrorResult shape (`code`) and the scope / agent-caps refusals (`error`).
@@ -371,7 +618,9 @@ export function readToolError(result: ToolResult): { code?: McpErrorCode; status
   const raw = typeof b.code === "string" ? b.code : typeof b.error === "string" ? b.error : undefined;
   const status = typeof b.status === "number" ? b.status : undefined;
   const code = classifyMcpError(raw, status);
-  const reason = typeof b.reason === "string" ? b.reason : code === "bad_request" ? badRequestReason(b.details) : undefined;
+  // #1417: a hand-thrown 400 (no issue list) is named from its static message, for the event/log only. The
+  // response body is untouched; a message the table does not know stays `no_details`.
+  const reason = typeof b.reason === "string" ? b.reason : code === "bad_request" ? namedBadRequestReason(b.details, b.message) : undefined;
   const unrecognizedKeys = code === "bad_request" ? unrecognizedKeyNames(b.details) : [];
   const validationIssues = code === "bad_request" ? validationIssuesOf(b.details) : [];
   return {
@@ -409,6 +658,13 @@ export function unrecognizedKeyNames(details: unknown): string[] {
 
 const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,39}$/;
 const ZOD_CODE = /^[a-z_]{1,40}$/;
+
+function namedBadRequestReason(details: unknown, message: unknown): string {
+  const reason = badRequestReason(details);
+  if (reason !== "no_details") return reason;
+  const named = reasonForThrown(message, undefined);
+  return named === "unlabeled" ? reason : named;
+}
 
 /**
  * Which check refused a bad_request, so the analytics can split them. It never carries a value, so
@@ -463,12 +719,52 @@ function ambiguousNumberBody(err: unknown): Record<string, unknown> | undefined 
   };
 }
 
+const EngineNotOnlineRequested = z.union([
+  z.string(),
+  z.object({ engine: z.string().optional(), engineId: z.string().optional(), numberId: z.string().optional() }),
+]);
+const OnlineEngines = z.array(z.object({ id: z.string(), type: z.string(), numberId: z.string().optional() }));
+
+/**
+ * #1103: a 409 ENGINE_NOT_ONLINE (the call named a number / engine / engine_id with no engine online for it) used to
+ * reach the model as only "Requested engine is not online": the generic Feathers branch drops `data`, so the
+ * `requested` target and the `onlineEngines` the v1 error carries were lost (14d prod: 1,383, 102 owners). Keep them
+ * (ids and types only, no content) and say how to retry. The code / status / reason stay as before for telemetry.
+ */
+function engineNotOnlineBody(err: unknown): Record<string, unknown> | undefined {
+  if (dataCodeOf(err) !== "ENGINE_NOT_ONLINE" || !isFeathersErrorLike(err)) return undefined;
+  const data = err.data && typeof err.data === "object" ? err.data : {};
+  const requested = EngineNotOnlineRequested.safeParse(Reflect.get(data, "requested"));
+  const online = OnlineEngines.safeParse(Reflect.get(data, "onlineEngines"));
+  const numberNamed = requested.success && typeof requested.data === "object" && requested.data.numberId !== undefined && requested.data.engineId === undefined;
+  const what = numberNamed ? "That WhatsApp number has no engine online right now." : "The requested engine is not online.";
+  // An empty list can also mean the presence lookup failed (engine-target.ts), so never conclude "all offline" from it.
+  const pinOne = online.success && online.data.length > 0 ? ", or pin one of online_engines (its `id` as engine_id)" : "";
+  const retry = ` Retry without \`number\`, \`engine\` and \`engine_id\` to use whichever connection is online${pinOne}.` +
+    " If that also fails, tell the user to check the WhatsApp connection.";
+  return {
+    status: err.code,
+    code: "conflict",
+    reason: "engine_not_online",
+    message: what + retry,
+    ...(requested.success ? { requested: requested.data } : {}),
+    ...(online.success ? { online_engines: online.data } : {}),
+  };
+}
+
 export function toolErrorResult(err: unknown): ToolResult {
   const ambiguous = ambiguousNumberBody(err);
   if (ambiguous !== undefined) return wrap(ambiguous);
+  const engineNotOnline = engineNotOnlineBody(err);
+  if (engineNotOnline !== undefined) return wrap(engineNotOnline);
   const policyCode = policyDenyCodeOf(err);
   if (policyCode !== undefined && isFeathersErrorLike(err)) {
     return wrap({ status: err.code, code: policyCode, message: err.message, sent: false });
+  }
+  const linkDown = engineLinkDownReason(err);
+  if (linkDown !== undefined) {
+    const message = (err as { message?: unknown }).message;
+    return engineNotReadyResult(linkDown, typeof message === "string" && message ? message : undefined);
   }
   if (isNoEngineOnline(err)) return noEngineConnectedResult();
   if (isEngineNotReady(err)) {
@@ -486,6 +782,7 @@ export function toolErrorResult(err: unknown): ToolResult {
   }
   const inFlightRetryAfter = sendInFlightRetryAfter(err);
   if (inFlightRetryAfter !== undefined) return sendInFlightResult(inFlightRetryAfter);
+  if (isMediaUnreachable(err)) return mediaUnreachableResult();
   if (isApiErrorLike(err)) {
     return wrap(withDetails({
       status: err.statusCode ?? 500,

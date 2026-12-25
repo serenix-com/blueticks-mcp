@@ -29,8 +29,13 @@
 import type { MessageType } from './message-types';
 import type { ToolImageMime } from './errors';
 import type { AgentToolArgs } from './backend-shims';
+import type { BuilderExtrasArgs } from './backend-shims';
+import type { AssistantGapCategory } from './backend-shims';
 import type { QualifyLeadOutcome } from './backend-shims';
 import type { FlagAttentionOutcome } from './backend-shims';
+import type { ReadOutcome as SharedMemoryReadOutcome } from './backend-shims';
+import type { WriteLessonsOutcome as SharedMemoryWriteOutcome } from './backend-shims';
+import type { SendToChatInput, SendToChatOutcome, SendTargetsOutcome } from './backend-shims';
 import type { AttentionKind } from './backend-shims';
 import type { LeadStage } from './backend-shims';
 
@@ -155,6 +160,8 @@ export interface BlueticksChatsApi {
       message_types?: MessageType[];
       engine?: 'gateway' | 'regular';
       engine_id?: string;
+      /** #2066: one of the account's WhatsApp numbers (numberId or E.164 phone). */
+      number?: string;
     },
   ): Promise<unknown>;
   /**
@@ -163,6 +170,13 @@ export interface BlueticksChatsApi {
    * it makes `list_messages` with no chat an error. Same params as listMessages.
    */
   listAllMessages?(params: Parameters<BlueticksChatsApi['listMessages']>[1]): Promise<unknown>;
+  /**
+   * First-run DEV-N: the account's native WhatsApp Business labels (GET /v1/wa-labels) and one chat's labels
+   * (GET /v1/chats/{id}/wa-labels), for `inbox` with a `label`. Optional: a surface without them answers such an
+   * inbox with label.applied false (reason "unsupported").
+   */
+  listWaLabels?(opts?: { engine?: 'gateway' | 'regular'; engine_id?: string }): Promise<unknown>;
+  getChatWaLabels?(chatId: string, opts?: { engine?: 'gateway' | 'regular'; engine_id?: string }): Promise<unknown>;
   /**
    * Batched multi-chat read (bug B8). Optional — only the in-process backend
    * adapter implements it; the standalone SDK doesn't, so tool dispatchers
@@ -199,13 +213,16 @@ export interface BlueticksChatsApi {
     chatId: string,
     key: string,
     // transcribe (#1920): for an audio message, also return the transcript (credit-metered, see mcp/services/media-transcription.ts).
-    opts?: { engine?: 'gateway' | 'regular'; engine_id?: string; number?: string; transcribe?: boolean },
+    // inline (#2854): inline image bytes as base64 (default: on, except for an agent token, which gets url + media_ref).
+    opts?: { engine?: 'gateway' | 'regular'; engine_id?: string; number?: string; transcribe?: boolean; inline?: boolean },
   ): Promise<unknown>;
   markRead(chatId: string, opts?: ChatWriteTarget): Promise<unknown>;
   // BE#844 — react to a message; emoji "" clears. POST /v1/messages/reactions/{key}?chatId=.
   react(chatId: string, key: string, emoji: string, opts?: ChatWriteTarget): Promise<unknown>;
   // A poll's current votes (who voted for which option). GET /v1/messages/poll_results/{key}?chatId=.
   getPollResults(chatId: string | undefined, key: string, opts?: ChatWriteTarget): Promise<unknown>;
+  // #2268: @lid / phone JIDs named in a chat → phone numbers, members of that chat only (v1 chats resolveMembers).
+  resolveIdentities(chatId: string, ids: string[]): Promise<unknown>;
   // Archive / unarchive a chat — hide it from / restore it to the main chat
   // list. Maps to POST /v1/chats/{id}/archive | /unarchive.
   archive(chatId: string, opts?: ChatWriteTarget): Promise<unknown>;
@@ -242,6 +259,8 @@ export interface ChatWriteTarget { engine?: 'gateway' | 'regular'; engine_id?: s
 export interface BlueticksContactsApi {
   list(params: { limit?: number; cursor?: string; query?: string; engine?: 'gateway' | 'regular'; engine_id?: string; number?: string; fanout_limit?: number }): Promise<unknown>;
   getProfilePicture(chatId: string): Promise<unknown>;
+  /** #2735: the account's groups this contact is in: {groups:[{id,name}], total, complete}. */
+  commonGroups(chatId: string): Promise<unknown>;
 }
 
 export interface BlueticksEnginesApi {
@@ -300,6 +319,8 @@ export interface BlueticksMessagesApi {
     media_mime_type?: string;
     media_filename?: string;
     media_caption?: string;
+    /** #1440 — a file from `createUpload`; wins over `media_url` / `media_base64`. */
+    file_id?: string;
     /**
      * Send a WhatsApp poll. Mutually exclusive with `text`/`media_url`.
      * `options` is the flat list of choice labels; `allow_multiple` lets
@@ -321,6 +342,8 @@ export interface BlueticksMessagesApi {
       ends_on?: string;
       timezone?: string;
     };
+    /** Cancel this scheduled message if the recipient replies before it is sent. Requires send_at; not with recurrence. */
+    cancel_if_replied?: boolean;
     from?: string;
     /** #194 — display name for the recipient, shown in the scheduled-message list. */
     recipient_name?: string;
@@ -353,6 +376,8 @@ export interface BlueticksMessagesApi {
   ): Promise<unknown>;
   /** Cancel a queued (pre-dispatch) message. */
   cancel(id: string): Promise<unknown>;
+  /** #1440 — signed upload + read links for one file, deleted 24h later. */
+  createUpload(body: { content_type: string; size_bytes: number; filename?: string }): Promise<unknown>;
 }
 
 export interface BlueticksUtilsApi {
@@ -385,7 +410,7 @@ export interface BlueticksSunoApi {
   /** Remaining Suno credits / plan. */
   account(): Promise<unknown>;
   /**
-   * AGENT sessions only: start making 4 songs from lyrics and/or a recording in
+   * AGENT sessions only: start making 2 song versions from lyrics and/or a recording in
    * `chat_id`; returns at once, the songs are sent into the chat when ready.
    */
   makeSongs?(body: { chat_id: string; message_key?: string; lyrics?: string }): Promise<unknown>;
@@ -402,15 +427,29 @@ export interface BlueticksCalendarApi {
   book(body: { start: string; end: string; summary: string; description?: string; attendeeEmail?: string }): Promise<unknown>;
 }
 
+export interface WebhookCreateBody {
+  url: string;
+  events: string[];
+  description?: string;
+  /** Only events from these chats; omit or [] for all. */
+  chat_ids?: string[];
+  /** false drops status@broadcast and @newsletter events. */
+  include_status_and_channels?: boolean;
+  /** Extra delivery headers (Authorization / X-*); sealed, never returned. */
+  headers?: Record<string, string>;
+}
+
 export interface BlueticksWebhooksApi {
   list(params: { limit?: number; cursor?: string }): Promise<unknown>;
   get(id: string): Promise<unknown>;
-  create(body: { url: string; events: string[] }): Promise<unknown>;
+  create(body: WebhookCreateBody): Promise<unknown>;
   update(
     id: string,
-    body: { url?: string; events?: string[]; status?: 'enabled' | 'disabled' },
+    body: Partial<Omit<WebhookCreateBody, 'description' | 'headers'>> & { status?: 'enabled' | 'disabled'; description?: string | null; headers?: Record<string, string> | null },
   ): Promise<unknown>;
   delete(id: string): Promise<unknown>;
+  /** Send one signed sample to the webhook's url; returns status/latency/hint, never the response body. */
+  test(id: string, event?: string): Promise<unknown>;
 }
 
 /**
@@ -493,6 +532,28 @@ export interface BlueticksTaskSource {
 }
 
 /**
+ * #1265: direct messages between directory agents. `agentId` names one of the CALLER's own agents; the in-process adapter
+ * checks ownership and acts as that agent (never a raw agent token). Left out = the caller's only agent.
+ */
+export interface BlueticksAgentMessageSend {
+  to: string;
+  kind: "fyi" | "question";
+  text: string;
+  reply_to?: string;
+  deadline?: string;
+  request_id?: string;
+  wake?: boolean;
+  caused_by?: string;
+}
+export interface BlueticksAgentMessagingApi {
+  myAgents(): Promise<unknown>;
+  find(agentId: string | undefined, query: string | undefined): Promise<unknown>;
+  send(agentId: string | undefined, body: BlueticksAgentMessageSend): Promise<unknown>;
+  inbox(agentId: string | undefined, waitSeconds: number | undefined): Promise<unknown>;
+  status(agentId: string | undefined, messageId: string): Promise<unknown>;
+}
+
+/**
  * #1457: tasks on the user's own UI boards (the boards of the Blueticks web app). Only boards
  * without an AI memory config and that are not audiences are reachable; the in-process
  * adapter enforces that on every call (the `boards` api above is the memory-board one).
@@ -504,8 +565,9 @@ export interface BlueticksTasksApi {
     boardId: string,
     params: { status?: string; updated_since?: string; limit?: number; offset?: number },
   ): Promise<unknown>;
+  /** FIRST-RUN DEV-M: no boardId = the owner's one UI board, opened now when they have none (400 when several). */
   createTask(
-    boardId: string,
+    boardId: string | undefined,
     body: {
       text: string;
       status?: string;
@@ -532,6 +594,19 @@ export interface BlueticksTasksApi {
 }
 
 export interface BlueticksSurface {
+  /**
+   * The IANA timezone of the person this surface answers to, when known. Only the personal assistant's surface has
+   * it: the chats tool then returns every time on that clock (tools/utils.ts withLocalTimes) instead of in UTC.
+   */
+  localTimezone?: () => Promise<string | null>;
+  /** Chat ids the chats tool's `inbox` never lists: the personal assistant's own chat with the owner. */
+  inboxExclude?: readonly string[];
+  /**
+   * FIRST-RUN DEV-BT: when the owner's WhatsApp (their Gateway) was first linked, null when unknown or never. Right
+   * after linking its chats and channels may still be loading: a search that finds nothing then says so instead of
+   * "does not exist". Only the personal assistant's surface has it.
+   */
+  whatsAppLinkedAt?: () => Promise<Date | null>;
   audiences: BlueticksAudiencesApi;
   campaigns: BlueticksCampaignsApi;
   chats: BlueticksChatsApi;
@@ -549,7 +624,7 @@ export interface BlueticksSurface {
   suno?: BlueticksSunoApi;
   /** AGENT sessions: an image made from the chat's photos + image urls, sent into the chat. */
   images?: {
-    combine(body: { chat_id: string; message_keys?: string[]; image_urls?: string[]; instruction: string }): Promise<unknown>;
+    combine(body: { chat_id: string; message_keys?: string[]; image_urls?: string[]; instruction: string; quality?: "standard" | "high" }): Promise<unknown>;
   };
   /** AGENT sessions: the reply spoken as a WhatsApp voice note, sent into the chat. */
   voice?: {
@@ -569,6 +644,19 @@ export interface BlueticksSurface {
   flagAttention?: {
     save(body: { chat_id: string; kind: AttentionKind; summary: string }): Promise<FlagAttentionOutcome>;
   };
+  /** AGENT sessions with shared memory on (#2833): the owner's shared memory, read-only. */
+  sharedMemory?: {
+    read(body: { section?: 'facts' | 'lessons' | 'customer-reported' }): Promise<SharedMemoryReadOutcome>;
+  };
+  /** AGENT sessions of an owner on the writer allowlist (#2833): save lessons a customer chat taught, tagged as customer-sourced. */
+  sharedMemoryWrite?: {
+    lesson(body: { chat_id: string; lessons: string[] }): Promise<SharedMemoryWriteOutcome>;
+  };
+  /** AGENT sessions whose send list grants it (#2068): send a message to one of the chats the agent's send_chat_ids lists. */
+  sendToChat?: {
+    targets(): Promise<SendTargetsOutcome>;
+    send(body: SendToChatInput): Promise<SendToChatOutcome>;
+  };
   /** AGENT sessions with web access (#829): a page rendered in a browser, as markdown. */
   browsePage?: {
     read(body: { url: string }): Promise<unknown>;
@@ -578,6 +666,78 @@ export interface BlueticksSurface {
   /** AGENT sessions (#965): report a missing capability to the Blueticks team (a Crisp note tagged bot-gap). */
   reportCapabilityGap?: {
     report(body: { capability: string; description: string }): Promise<ReportCapabilityGapOutcome>;
+  };
+  /** btgpt conversations: a message proposed to the owner, sent only on their yes (services/btgpt/drafts.ts). */
+  drafts?: {
+    create(body: { chat_id?: string; text: string; kind?: 'whatsapp' | 'email'; to?: string; subject?: string; send_at?: string; cancel_if_replied?: boolean }): Promise<unknown>;
+    list(): Promise<unknown>;
+    cancel(body: { draft_id?: string }): Promise<unknown>;
+    retime(body: { draft_id?: string; send_at: string }): Promise<unknown>;
+  };
+  /** The personal btgpt conversation: its connections to outside services (services/btgpt/connections.ts). */
+  connections?: {
+    list(body: { query?: string }): Promise<unknown>;
+    connect(body: { service: string; phone?: string }): Promise<unknown>;
+    disconnect(body: { service: string }): Promise<unknown>;
+    /** The free Pro trial as a card the owner approves (services/btgpt/pro-trial-card.ts); the personal surface only. */
+    startTrial?(): Promise<unknown>;
+    /** The owner's credit balance {left, add_credits_url}; read-only, in the owner's personal assistant conversation. */
+    credits?(): Promise<unknown>;
+    /** FIRST-RUN DEV-D: plans, live prices, the owner's own plan, trial / cancel / credit terms (services/btgpt/billing-facts.ts). */
+    plans?(): Promise<unknown>;
+    /** FIRST-RUN DEV-D: the team's help articles for a product how-to question (services/btgpt/product-help.ts). */
+    help?(body: { topic: string }): Promise<unknown>;
+    /** #1126: the one-time Telegram offer {offered, tg_link?, note}; the personal surface only. */
+    offerTelegram?(): Promise<unknown>;
+    telegramLink?(): Promise<unknown>;
+    imessageLink?(): Promise<unknown>;
+    /** YES-CREATE-CHAT: the owner's WhatsApp chat with the assistant, by the site button's own create flow. */
+    createWhatsAppChat?(): Promise<unknown>;
+  };
+  /** btgpt conversations: the agent's own memory document about the owner (services/btgpt/memory.ts). */
+  memory?: {
+    read(): Promise<unknown>;
+    write(body: { memory: string }): Promise<unknown>;
+  };
+  /** btgpt conversations: the assistant could not do what the owner asked (services/assistant-gap). A category plus a model-written paraphrase (sanitized server-side), never raw owner text. */
+  reportAssistantGap?: {
+    report(body: { category: AssistantGapCategory; requested: string; missing: string; tried?: string; suggestion?: string }): Promise<unknown>;
+  };
+  /** The personal btgpt conversation: its own scheduled runs and the owner's reminders (services/btgpt/schedules.ts). */
+  schedules?: {
+    list(): Promise<unknown>;
+    stop(body: { schedule_id: string }): Promise<unknown>;
+    remind(body: { text: string; in_minutes?: number; at?: string; freq?: "daily" | "weekly" | "monthly"; time?: string; weekdays?: number[]; monthday?: number; timezone?: string }): Promise<unknown>;
+    setTimezone(body: { timezone: string }): Promise<unknown>;
+    change(body: { schedule_id: string; time?: string; weekdays?: number[]; monthday?: number; text?: string }): Promise<unknown>;
+    addBrief(body: { brief: "morning_brief" | "week_ahead"; time?: string; weekdays?: number[] }): Promise<unknown>;
+  };
+  /** The personal btgpt conversation: websites it builds for the owner (services/sites). */
+  sites?: {
+    create(body: { brief: string; name?: string; language?: string; upload_ids?: string[] }): Promise<unknown>;
+    change(body: { site?: string; request: string; upload_ids?: string[] }): Promise<unknown>;
+    text_edit(body: { site?: string; old: string; new: string }): Promise<unknown>;
+    status(body: { site?: string }): Promise<unknown>;
+    list(body: Record<string, never>): Promise<unknown>;
+    history(body: { site?: string }): Promise<unknown>;
+    undo(body: { site?: string }): Promise<unknown>;
+    /** DESKTOP-3 item 4: every version of the last (or the given) batch. */
+    undo_batch(body: { site?: string; batch?: string; confirm?: string }): Promise<unknown>;
+    restore(body: { site?: string; version: number }): Promise<unknown>;
+    link(body: { site?: string; version?: number }): Promise<unknown>;
+    stop(body: { site?: string }): Promise<unknown>;
+    rename(body: { site?: string; name: string }): Promise<unknown>;
+    delete(body: { site?: string }): Promise<unknown>;
+    publish(body: { site?: string; version?: number; address?: string }): Promise<unknown>;
+    unpublish(body: { site?: string }): Promise<unknown>;
+    address(body: { site?: string; address: string }): Promise<unknown>;
+    leads(body: { site?: string; number?: number; reply_text?: string }): Promise<unknown>;
+    appeal(body: { site?: string }): Promise<unknown>;
+  };
+  /** The personal btgpt conversation: search the web and read a page (services/agent-browse). */
+  browser?: {
+    search(body: { query: string }): Promise<unknown>;
+    read(body: { url: string }): Promise<unknown>;
   };
   /** Optional — only the in-process backend adapter implements the agent calendar. */
   calendar?: BlueticksCalendarApi;
@@ -611,6 +771,8 @@ export interface BlueticksSurface {
    */
   agents?: BlueticksAgentsApi;
   agentSchedules?: BlueticksAgentSchedulesApi;
+  /** Optional (#1265) — only the in-process backend adapter implements it, and only where agent meetings are mounted. */
+  agentMessaging?: BlueticksAgentMessagingApi;
 }
 
 /** Recurrence shape shared by the schedule API + the agent-schedules tool. */
@@ -661,6 +823,7 @@ export interface BlueticksAgentsApi {
     read_message_chat_ids?: string[];
     read_all_messages?: boolean;
     read_chats_list?: boolean;
+    read_owner_self_chat?: boolean;
     /** Creative tools (policy.tools.suno / .images). */
     songs?: boolean;
     images?: boolean;
@@ -686,7 +849,7 @@ export interface BlueticksAgentsApi {
     mcp_servers?: string[];
     /** Switch it on/off through the gated agents-page toggle (a new agent is always created paused). */
     enabled?: boolean;
-  } & AgentToolArgs): Promise<unknown>;
+  } & AgentToolArgs & BuilderExtrasArgs): Promise<unknown>;
   /**
    * Change an EXISTING agent (the caller's own). Only the passed fields change;
    * `time_triggers` REPLACES the agent's whole schedule.
@@ -701,6 +864,7 @@ export interface BlueticksAgentsApi {
     read_message_chat_ids?: string[];
     read_all_messages?: boolean;
     read_chats_list?: boolean;
+    read_owner_self_chat?: boolean;
     /** Creative tools (policy.tools.suno / .images). */
     songs?: boolean;
     images?: boolean;
@@ -725,7 +889,7 @@ export interface BlueticksAgentsApi {
     enabled?: boolean;
     /** Replaces the agent's knowledge-base text (the pasted blob, not an uploaded file). */
     knowledge_text?: string;
-  } & AgentToolArgs): Promise<unknown>;
+  } & AgentToolArgs & BuilderExtrasArgs): Promise<unknown>;
   /**
    * The caller's own agents, in the shape `/my-bridge/overview` returns them:
    * `{ agents, policies, schedules }` (policies keyed by agent id).
