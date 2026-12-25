@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Every `groups` action sends `number` / `from`, `engine` and `engine_id` to `/v1`. Before, only `leave` did, so an account with several WhatsApp numbers could not say which one acts. Tool definitions re-synced from the backend (serenix-com/Blueticks#1647).
+- Every `groups` action sends `number` / `from`, `engine` and `engine_id` to `/v1`. Before, only `leave` did, so an account with several WhatsApp numbers could not say which one acts. Tool definitions re-synced from the backend (serenix-com/Blueticks#1666).
+- A 409 for an object that several of your numbers hold now lists those numbers (`candidates`), as the hosted connector does.
+- A `groups` call with `from` and `number` that differ is now refused.
 
 ## 1.4.6
 
