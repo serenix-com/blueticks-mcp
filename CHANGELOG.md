@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.4.7
 
-- Every `groups` action sends `number` / `from`, `engine` and `engine_id` to `/v1`. Before, only `leave` did, so an account with several WhatsApp numbers could not say which one acts. Tool definitions re-synced from the backend (serenix-com/Blueticks#1666).
-- A 409 for an object that several of your numbers hold now lists those numbers (`candidates`), as the hosted connector does.
-- A `groups` call with `from` and `number` that differ is now refused.
+For accounts with several WhatsApp numbers:
+
+- Name the number (`number` or `from`) on any `groups` action, `engine` `logout` / `reload` and `send_button_reply`. Before, it was dropped.
+- When several of your numbers hold the same group, chat or menu, the error now lists them so you can pick one.
+- `logout` with no number is refused while several numbers are online.
+- `number` and `from` that differ are refused on those actions.
+- Tool text corrected: on sends `from` takes the phone number only, not a numberId.
 
 ## 1.4.6
 

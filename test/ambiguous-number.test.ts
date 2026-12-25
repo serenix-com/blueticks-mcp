@@ -43,6 +43,7 @@ describe("409 AMBIGUOUS_NUMBER", () => {
     ["groups", { action: "leave", group_id: GROUP }],
     ["chats_read", { action: "get", chat_id: GROUP }],
     ["chats_write", { action: "mark_read", chat_id: GROUP }],
+    ["engine", { action: "logout" }],
   ])("%s %o lists the numbers to pick from", async (tool, input) => {
     const body = await call(tool, input, ambiguous);
     expect(body).toMatchObject({ status: 409, reason: "ambiguous_number", candidates: CANDIDATES });

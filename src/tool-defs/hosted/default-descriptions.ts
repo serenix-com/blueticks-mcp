@@ -237,6 +237,7 @@ export const DEFAULT_TOOL_DESCRIPTIONS: Readonly<Record<UnsplitToolKey, string>>
     '  - status: connection state {connected, state, stream, has_synced}.',
     '  - logout: signs the engine out of WhatsApp; linking the number again takes a new QR scan.',
     '  - reload: hard-reloads the engine.',
+    'Accounts with more than one WhatsApp number: logout and reload take `number` (or `from`) or `engine_id`; logout without it is refused when several numbers are online (`engine` alone names no number).',
   ].join('\n'),
 
   groups: [
@@ -325,8 +326,8 @@ export const SPLIT_TOOL_DESCRIPTIONS: Readonly<Record<SplitToolKey, Readonly<Rec
       '  - send_message_text: {chat_id, text} sends text now.',
       '  - send_message_media: {chat_id, media: {url | data_base64 | media_ref, mime_type?, kind?, caption?, filename?}} sends an image, video, audio or document now (url: public https; data_base64 with mime_type; media_ref: from get_media, to resend or forward a WhatsApp file without its bytes).',
       '  - send_message_poll: {chat_id, poll: {question, options (2-12), allow_multiple?}} sends a poll now.',
-      '  - send_button_reply: {chat_id, reply_to (menu message key), button_id | row_id} presses a button or picks a list row of a menu; the reply text comes from the menu (list_messages shows interactive.options). Errors: 409 menu_not_found, 400 unknown_option, 409 engine_unsupported (gateway engines only).',
-      'Sender (send_message_text / _media / _poll): `from` = the WhatsApp number of this account to send from, by its E.164 phone or numberId; engine (gateway|regular) / engine_id pin the engine. A connected match is honoured; otherwise 409 SENDER_MISMATCH (names the valid numbers) or 409 ENGINE_NOT_ONLINE, and nothing is sent. Omitted: the default connection. On mark_read, react, archive, unarchive and load_more_history, `from` (or `number`) names the number to act on.',
+      '  - send_button_reply: {chat_id, reply_to (menu message key), button_id | row_id} presses a button or picks a list row of a menu; the reply text comes from the menu (list_messages shows interactive.options). Errors: 409 menu_not_found, 400 unknown_option, 409 engine_unsupported (gateway engines only), 409 AMBIGUOUS_NUMBER (several numbers have the menu: pass from).',
+      'Sender (send_message_text / _media / _poll, send_button_reply): `from` = the WhatsApp number of this account to send from, by its E.164 phone (e.g. +15550001234) only: a numberId is refused here (409 SENDER_MISMATCH names the valid phones), so pass the phone, or `engine_id` to pick a connection; engine (gateway|regular) / engine_id pin the engine (engine alone takes the first engine of that type, whichever number it is on; on send_button_reply it chooses no number). A connected match is honoured; otherwise 409 SENDER_MISMATCH (names the valid numbers) or 409 ENGINE_NOT_ONLINE, and nothing is sent. Omitted: the default connection (send_button_reply: the number that holds the menu). On mark_read, react, archive, unarchive and load_more_history, `from` (or `number`) names the number to act on.',
       'send_message_* deliver immediately and are not queued; `type` is derived from the action. Message `key` = the message\'s waMessageKey._serialized from a list_messages row (not the bare message id, not a chat id).',
       CHAT_ID_FORMAT,
     ].join('\n'),

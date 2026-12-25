@@ -125,7 +125,7 @@ const groupsTool = {
     "",
     "Notes:",
     "  - A newly-created group may be open to all members (announce=false, restrict=false). To make posting and editing admins-only, follow create with `update settings={announce:true, restrict:true}`.",
-    "  - On an account with several WhatsApp numbers, every action takes `number` (or `from`), `engine` or `engine_id` to say which one acts.",
+    "  - On an account with several WhatsApp numbers, every action takes `number` (or `from`), or `engine_id` to say which one acts (`engine` alone names no number when two have that type).",
     "  - participant_count includes the creator/owner. Inviting your own phone number deduplicates into the owner slot rather than adding a separate participant.",
     "  - `create` always returns participants[] inline so you can confirm membership immediately.",
     "",

@@ -102,7 +102,7 @@ const sendSenderShape = {
     .max(64)
     .optional()
     .describe(
-      'WhatsApp number to send from (e.g. "+15550001234"). Must be a connected number: a match is honoured, a mismatch is rejected (SENDER_MISMATCH, naming the valid number) and nothing is sent. Omit for the default connection.',
+      'WhatsApp number to send from: its E.164 phone (e.g. "+15550001234"), not a numberId (use `engine_id` to pick by id). Must be a connected number: a match is honoured, a mismatch is rejected (SENDER_MISMATCH, naming the valid number) and nothing is sent. Omit for the default connection (send_button_reply: the number that holds the menu).',
     ),
 };
 
@@ -234,7 +234,7 @@ const ResolveIdentityArgs = z
   .object({
     chat_id: ChatId,
     ids: z.array(z.string().min(3)).min(1).max(RESOLVE_IDENTITY_MAX_IDS)
-      .describe("The JIDs to resolve, e.g. `12025550178@lid` from a message's `mentionedJids` or `author`."),
+      .describe("The JIDs to resolve, e.g. `12025550167@lid` from a message's `mentionedJids` or `author`."),
   })
   .strict();
 
@@ -311,6 +311,8 @@ const SendButtonReplyArgs = z
     reply_to: z.string().min(1).max(256),
     button_id: z.string().min(1).max(256).optional(),
     row_id: z.string().min(1).max(256).optional(),
+    ...sendSenderShape,
+    number: numberTargetShape.number.describe("Same as `from`: the phone, not a numberId."),
   })
   .strict();
 
@@ -380,18 +382,31 @@ function sameNumberSelector(a: string, b: string): boolean {
   return a.trim() === b.trim() || (/^\+?[\d\s-]+$/.test(a) && /^\+?[\d\s-]+$/.test(b) && digits(a) === digits(b));
 }
 
+function conflictingNumbers(): ToolResult {
+  return toolErrorResult({
+    statusCode: 400,
+    code: "CONFLICTING_TARGET",
+    message: "`from` and `number` name different numbers. On this action they mean the same thing: pass one.",
+  });
+}
+
 export function foldFromIntoNumber(input: { from?: string; number?: string }): ToolResult | undefined {
   const { from } = input;
   if (from === undefined) return undefined;
   if (input.number !== undefined && !sameNumberSelector(input.number, from)) {
-    return toolErrorResult({
-      statusCode: 400,
-      code: "CONFLICTING_TARGET",
-      message: "`from` and `number` name different numbers. On this action they mean the same thing: pass one.",
-    });
+    return conflictingNumbers();
   }
   input.number = input.number ?? from;
   delete input.from;
+  return undefined;
+}
+
+function foldNumberIntoFrom(input: { from?: string; number?: string }): ToolResult | undefined {
+  const { number } = input;
+  if (number === undefined) return undefined;
+  if (input.from !== undefined && !sameNumberSelector(number, input.from)) return conflictingNumbers();
+  input.from = input.from ?? number;
+  delete input.number;
   return undefined;
 }
 
@@ -993,12 +1008,15 @@ const chatsTool = {
     "      optional `engine` (gateway|regular) / `engine_id` pin the sending engine. A matching",
     "      value is honoured; a mismatch is rejected (409 SENDER_MISMATCH names the valid number,",
     "      409 ENGINE_NOT_ONLINE the online engines) and nothing is sent. Omit all for the default.",
+    "      `engine` alone takes the first engine of that type, whichever number it is on.",
     "",
     "  - send_button_reply: press a button / pick a list row on a menu NOW.",
     "      Body: {chat_id, reply_to: <menu waMessageKey>, button_id | row_id}. The reply text",
     "      is taken from the menu (read the menu first: list_messages shows `interactive.options`).",
     "      409 menu_not_found = the menu is no longer on the engine; 400 unknown_option; 409",
-    "      engine_unsupported = only gateway (Baileys) engines can send it for now.",
+    "      engine_unsupported = only gateway (Baileys) engines can send it for now. It goes out from the",
+    "      number that holds the menu; 409 AMBIGUOUS_NUMBER if several do, so pass `from` then",
+    "      (`engine` alone chooses no number).",
     "",
     "  `type` is derived automatically from the action (\"text\"/\"media\"/\"poll\"),",
     "  so you don't need to send it; include it only if you want to be explicit.",
@@ -1079,6 +1097,10 @@ const chatsTool = {
         input.action !== "inbox"
       ) {
         const conflict = foldFromIntoNumber(input);
+        if (conflict) return conflict;
+      }
+      if (input.action === "send_button_reply") {
+        const conflict = foldNumberIntoFrom(input);
         if (conflict) return conflict;
       }
       let limitClamped: LimitClamped | undefined;
@@ -1222,11 +1244,11 @@ const chatsTool = {
           break;
         }
         case "send_button_reply": {
-          const { chat_id, reply_to, button_id, row_id } = input;
+          const { chat_id, reply_to, button_id, row_id, from, engine, engine_id } = input;
           if ((button_id === undefined) === (row_id === undefined)) {
             throw new Error("send_button_reply needs exactly one of button_id or row_id");
           }
-          data = await client.chats.sendMessage(chat_id, { buttonReply: compact({ replyTo: reply_to, buttonId: button_id, rowId: row_id }) });
+          data = await client.chats.sendMessage(chat_id, compact({ buttonReply: compact({ replyTo: reply_to, buttonId: button_id, rowId: row_id }), from, engine, engine_id }));
           break;
         }
       }
