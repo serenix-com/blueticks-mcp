@@ -139,6 +139,7 @@ function campaigns(http: HttpTransport): BlueticksCampaignsApi {
           mediaCaption: body.media_caption,
           onMissingVariable: body.on_missing_variable,
           sendAt: body.send_at,
+          from: body.from,
         }),
       ),
     pause: (id) => http.post(`/v1/campaigns/${seg(id)}/pause`),
