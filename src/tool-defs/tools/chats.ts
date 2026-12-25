@@ -312,6 +312,7 @@ const SendButtonReplyArgs = z
     button_id: z.string().min(1).max(256).optional(),
     row_id: z.string().min(1).max(256).optional(),
     ...sendSenderShape,
+    number: numberTargetShape.number.describe("Same as `from`."),
   })
   .strict();
 
@@ -381,18 +382,31 @@ function sameNumberSelector(a: string, b: string): boolean {
   return a.trim() === b.trim() || (/^\+?[\d\s-]+$/.test(a) && /^\+?[\d\s-]+$/.test(b) && digits(a) === digits(b));
 }
 
+function conflictingNumbers(): ToolResult {
+  return toolErrorResult({
+    statusCode: 400,
+    code: "CONFLICTING_TARGET",
+    message: "`from` and `number` name different numbers. On this action they mean the same thing: pass one.",
+  });
+}
+
 export function foldFromIntoNumber(input: { from?: string; number?: string }): ToolResult | undefined {
   const { from } = input;
   if (from === undefined) return undefined;
   if (input.number !== undefined && !sameNumberSelector(input.number, from)) {
-    return toolErrorResult({
-      statusCode: 400,
-      code: "CONFLICTING_TARGET",
-      message: "`from` and `number` name different numbers. On this action they mean the same thing: pass one.",
-    });
+    return conflictingNumbers();
   }
   input.number = input.number ?? from;
   delete input.from;
+  return undefined;
+}
+
+function foldNumberIntoFrom(input: { from?: string; number?: string }): ToolResult | undefined {
+  const { number } = input;
+  if (number === undefined) return undefined;
+  if (input.from !== undefined && !sameNumberSelector(number, input.from)) return conflictingNumbers();
+  input.from = input.from ?? number;
+  delete input.number;
   return undefined;
 }
 
@@ -1083,6 +1097,10 @@ const chatsTool = {
         input.action !== "inbox"
       ) {
         const conflict = foldFromIntoNumber(input);
+        if (conflict) return conflict;
+      }
+      if (input.action === "send_button_reply") {
+        const conflict = foldNumberIntoFrom(input);
         if (conflict) return conflict;
       }
       let limitClamped: LimitClamped | undefined;

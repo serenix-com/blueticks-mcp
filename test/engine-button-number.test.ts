@@ -41,9 +41,21 @@ describe("button reply", () => {
 
   it.each([
     ["from", { from: PHONE }, { from: PHONE }],
+    ["number", { number: PHONE }, { from: PHONE }],
     ["engine_id", { engine_id: "engine-1" }, { engineId: "engine-1" }],
     ["engine", { engine: "gateway" }, { engine: "gateway" }],
   ])("sends %s", async (_label, selector, body) => {
     expect((await call("chats_write", { ...reply, ...selector })).body).toMatchObject(body);
+  });
+
+  it("refuses number and from that differ, and sends nothing", async () => {
+    const f = fakeFetch([{ method: "POST", path: /^\/v1\//, body: { success: true, data: {} } }]);
+    const client = createClient("bt_live_test", { baseUrl: "https://api.test", fetch: f.fetch, maxRetries: 0 });
+    const t = findTool("chats_write");
+    if (!t) throw new Error("missing tool chats_write");
+    const result = await t.dispatch({ ...reply, number: PHONE, from: "+12025550161" }, client);
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain("CONFLICTING_TARGET");
+    expect(f.seen).toHaveLength(0);
   });
 });
