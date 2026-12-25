@@ -211,8 +211,8 @@ function contacts(http: HttpTransport): BlueticksContactsApi {
 function engines(http: HttpTransport): BlueticksEnginesApi {
   return {
     status: () => http.get("/v1/engines"),
-    logout: () => http.post("/v1/engines/logout"),
-    reload: () => http.post("/v1/engines/reload"),
+    logout: (target) => http.post("/v1/engines/logout", undefined, { query: mapEngineTarget(target) }),
+    reload: (target) => http.post("/v1/engines/reload", undefined, { query: mapEngineTarget(target) }),
   };
 }
 

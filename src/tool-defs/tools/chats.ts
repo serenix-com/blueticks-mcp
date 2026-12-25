@@ -102,7 +102,7 @@ const sendSenderShape = {
     .max(64)
     .optional()
     .describe(
-      'WhatsApp number to send from (e.g. "+15550001234"). Must be a connected number: a match is honoured, a mismatch is rejected (SENDER_MISMATCH, naming the valid number) and nothing is sent. Omit for the default connection.',
+      'WhatsApp number to send from (e.g. "+15550001234"). Must be a connected number: a match is honoured, a mismatch is rejected (SENDER_MISMATCH, naming the valid number) and nothing is sent. Omit for the default connection (send_button_reply: the number that holds the menu).',
     ),
 };
 
@@ -234,7 +234,7 @@ const ResolveIdentityArgs = z
   .object({
     chat_id: ChatId,
     ids: z.array(z.string().min(3)).min(1).max(RESOLVE_IDENTITY_MAX_IDS)
-      .describe("The JIDs to resolve, e.g. `12025550178@lid` from a message's `mentionedJids` or `author`."),
+      .describe("The JIDs to resolve, e.g. `12025550167@lid` from a message's `mentionedJids` or `author`."),
   })
   .strict();
 
@@ -311,6 +311,7 @@ const SendButtonReplyArgs = z
     reply_to: z.string().min(1).max(256),
     button_id: z.string().min(1).max(256).optional(),
     row_id: z.string().min(1).max(256).optional(),
+    ...sendSenderShape,
   })
   .strict();
 
@@ -993,12 +994,15 @@ const chatsTool = {
     "      optional `engine` (gateway|regular) / `engine_id` pin the sending engine. A matching",
     "      value is honoured; a mismatch is rejected (409 SENDER_MISMATCH names the valid number,",
     "      409 ENGINE_NOT_ONLINE the online engines) and nothing is sent. Omit all for the default.",
+    "      `engine` alone takes the first engine of that type, whichever number it is on.",
     "",
     "  - send_button_reply: press a button / pick a list row on a menu NOW.",
     "      Body: {chat_id, reply_to: <menu waMessageKey>, button_id | row_id}. The reply text",
     "      is taken from the menu (read the menu first: list_messages shows `interactive.options`).",
     "      409 menu_not_found = the menu is no longer on the engine; 400 unknown_option; 409",
-    "      engine_unsupported = only gateway (Baileys) engines can send it for now.",
+    "      engine_unsupported = only gateway (Baileys) engines can send it for now. It goes out from the",
+    "      number that holds the menu; 409 AMBIGUOUS_NUMBER if several do, so pass `from` then",
+    "      (`engine` alone chooses no number).",
     "",
     "  `type` is derived automatically from the action (\"text\"/\"media\"/\"poll\"),",
     "  so you don't need to send it; include it only if you want to be explicit.",
@@ -1222,11 +1226,11 @@ const chatsTool = {
           break;
         }
         case "send_button_reply": {
-          const { chat_id, reply_to, button_id, row_id } = input;
+          const { chat_id, reply_to, button_id, row_id, from, engine, engine_id } = input;
           if ((button_id === undefined) === (row_id === undefined)) {
             throw new Error("send_button_reply needs exactly one of button_id or row_id");
           }
-          data = await client.chats.sendMessage(chat_id, { buttonReply: compact({ replyTo: reply_to, buttonId: button_id, rowId: row_id }) });
+          data = await client.chats.sendMessage(chat_id, compact({ buttonReply: compact({ replyTo: reply_to, buttonId: button_id, rowId: row_id }), from, engine, engine_id }));
           break;
         }
       }

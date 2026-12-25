@@ -172,8 +172,8 @@ export interface BlueticksContactsApi {
 
 export interface BlueticksEnginesApi {
   status(): Promise<unknown>;
-  logout(): Promise<unknown>;
-  reload(): Promise<unknown>;
+  logout(opts?: { engine?: 'gateway' | 'regular'; engine_id?: string; number?: string }): Promise<unknown>;
+  reload(opts?: { engine?: 'gateway' | 'regular'; engine_id?: string; number?: string }): Promise<unknown>;
 }
 
 export interface BlueticksGroupsApi {
