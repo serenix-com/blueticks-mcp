@@ -8,6 +8,7 @@ For accounts with several WhatsApp numbers:
 - When several of your numbers hold the same group, chat or menu, the error now lists them so you can pick one.
 - `logout` with no number is refused while several numbers are online.
 - `number` and `from` that differ are refused on those actions.
+- Tool text corrected: on sends `from` takes the phone number only, not a numberId.
 
 ## 1.4.6
 

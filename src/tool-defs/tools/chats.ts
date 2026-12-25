@@ -102,7 +102,7 @@ const sendSenderShape = {
     .max(64)
     .optional()
     .describe(
-      'WhatsApp number to send from (e.g. "+15550001234"). Must be a connected number: a match is honoured, a mismatch is rejected (SENDER_MISMATCH, naming the valid number) and nothing is sent. Omit for the default connection (send_button_reply: the number that holds the menu).',
+      'WhatsApp number to send from: its E.164 phone (e.g. "+15550001234"), not a numberId (use `engine_id` to pick by id). Must be a connected number: a match is honoured, a mismatch is rejected (SENDER_MISMATCH, naming the valid number) and nothing is sent. Omit for the default connection (send_button_reply: the number that holds the menu).',
     ),
 };
 
@@ -312,7 +312,7 @@ const SendButtonReplyArgs = z
     button_id: z.string().min(1).max(256).optional(),
     row_id: z.string().min(1).max(256).optional(),
     ...sendSenderShape,
-    number: numberTargetShape.number.describe("Same as `from`."),
+    number: numberTargetShape.number.describe("Same as `from`: the phone, not a numberId."),
   })
   .strict();
 
