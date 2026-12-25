@@ -7,6 +7,8 @@
 // /v1 with the same query and body whichever server it runs on.
 //
 // Not provided, and why:
+// - `chats.resolveIdentities`: no /v1 route. The manifest does not list `resolve_identity`.
+// - agent messages: no /v1 route serves them to an API key.
 // - `chats.listMessagesBatch`: no /v1 route. The chats tool falls back to one
 //   `listMessages` call per chat when it is absent.
 // - agents / agent schedules: no /v1 route serves them to an API key.
@@ -162,6 +164,18 @@ function chats(http: HttpTransport): BlueticksChatsApi & { listAllMessages: NonN
     // #2106: a write that names its Number / engine rides it in the query (the backend pins the call to it).
     markRead: (chatId, opts) => http.post(`/v1/chats/${seg(chatId)}/mark_read`, undefined, { query: mapEngineTarget(opts) }),
     react: (chatId, key, emoji, opts) => http.post(`/v1/messages/reactions/${seg(key)}`, { emoji }, { query: { chatId, ...mapEngineTarget(opts) } }),
+    resolveIdentities: () =>
+      Promise.reject(
+        new BlueticksApiError({
+          statusCode: 404,
+          code: "not_found",
+          message: "resolve_identity is not available with an API key. Use the hosted connector at https://api.blueticks.co/mcp.",
+          requestId: null,
+        }),
+      ),
+    // Native WhatsApp Business labels, for `inbox` with a label.
+    listWaLabels: () => http.get("/v1/wa-labels"),
+    getChatWaLabels: (chatId, opts) => http.get(`/v1/chats/${seg(chatId)}/wa-labels`, mapEngineTarget(opts)),
     getPollResults: (chatId, key, opts) => http.get(`/v1/messages/poll_results/${seg(key)}`, { chatId, ...mapEngineTarget(opts) }),
     archive: (chatId, opts) => http.post(`/v1/chats/${seg(chatId)}/archive`, undefined, { query: mapEngineTarget(opts) }),
     unarchive: (chatId, opts) => http.post(`/v1/chats/${seg(chatId)}/unarchive`, undefined, { query: mapEngineTarget(opts) }),
@@ -184,6 +198,13 @@ function contacts(http: HttpTransport): BlueticksContactsApi {
   return {
     list: (args = {}) => http.get("/v1/contacts", mapListContactsQuery(args)),
     getProfilePicture: (chatId) => http.get(`/v1/contacts/${seg(chatId)}/profile_picture`),
+    // /v1 does not say whether every group's members are known, so never claim the list is complete.
+    commonGroups: async (chatId) => {
+      const page = await http.get(`/v1/contacts/${seg(chatId)}/common_groups`);
+      if (!isRecord(page) || !Array.isArray(page.data)) return page;
+      const groups = page.data.filter(isRecord).map((g) => ({ id: g.id, name: g.name }));
+      return { groups, total: page.total, complete: false };
+    },
   };
 }
 
@@ -218,6 +239,21 @@ function messages(http: HttpTransport): BlueticksMessagesApi {
     list: (q) => http.get("/v1/scheduled-messages", { ...buildScheduledMessagesListQuery(q) }),
     update: (id, body) => http.patch(`/v1/scheduled-messages/${seg(id)}`, buildScheduledMessagePatch(body)),
     cancel: (id) => http.post(`/v1/scheduled-messages/${seg(id)}/cancel`),
+    // /v1 returns no read link (hosted does): the file is for a send.
+    createUpload: async ({ content_type, size_bytes, filename }) => {
+      const upload = await http.post("/v1/uploads", compact({ contentType: content_type, sizeBytes: size_bytes, filename }));
+      if (!isRecord(upload)) return upload;
+      return {
+        file_id: upload.fileId,
+        upload_url: upload.uploadUrl,
+        method: upload.method,
+        headers: upload.headers,
+        upload_url_expires_at: upload.expiresAt,
+        expires_at: upload.deleteAt,
+        max_bytes: upload.maxBytes,
+        content_type: upload.contentType,
+      };
+    },
   };
 }
 
@@ -237,6 +273,7 @@ function webhooks(http: HttpTransport): BlueticksWebhooksApi {
     create: (body) => http.post("/v1/webhooks", body),
     update: async (id, body) => omitSigningSecret(await http.patch(`/v1/webhooks/${seg(id)}`, body)),
     delete: (id) => http.delete(`/v1/webhooks/${seg(id)}`),
+    test: (id, event) => http.post(`/v1/webhooks/${seg(id)}/test`, compact({ event })),
   };
 }
 

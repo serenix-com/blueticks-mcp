@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildServerInstructions, buildToolList, findTool, type ManifestTool } from "../src/manifest";
+import { buildServerInstructions, buildToolList, findTool, listedDescription, type ManifestTool } from "../src/manifest";
 import { createClient } from "../src/client";
 import { SPLIT_TOOL_DESCRIPTIONS } from "../src/tool-defs/hosted/default-descriptions";
 import { fakeFetch } from "./fake-fetch";
@@ -49,7 +49,7 @@ describe("hosted-default tool names", () => {
 describe("read/write halves", () => {
   it("chats_read holds only read-only actions", () => {
     expect(actionsOf(listed("chats_read")).sort()).toEqual(
-      ["get", "get_latest", "get_media", "get_participants", "get_poll_results", "list", "list_messages", "search"].sort(),
+      ["get", "get_latest", "get_media", "get_participants", "get_poll_results", "inbox", "list", "list_messages", "search"].sort(),
     );
   });
 
@@ -71,7 +71,7 @@ describe("read/write halves", () => {
 
   it("scheduled_messages halves partition the actions", () => {
     expect(actionsOf(listed("scheduled_messages_read")).sort()).toEqual(["ack", "get", "list"]);
-    expect(actionsOf(listed("scheduled_messages_write")).sort()).toEqual(["cancel", "send", "update"]);
+    expect(actionsOf(listed("scheduled_messages_write")).sort()).toEqual(["cancel", "create_upload", "send", "update"]);
   });
 
   it("marks hints: read is read-only, write is destructive", () => {
@@ -80,8 +80,8 @@ describe("read/write halves", () => {
   });
 
   it("uses the hosted listed descriptions", () => {
-    expect(listed("chats_read").description).toBe(SPLIT_TOOL_DESCRIPTIONS.chats.read);
-    expect(listed("scheduled_messages_write").description).toBe(SPLIT_TOOL_DESCRIPTIONS.scheduledMessages.write);
+    expect(listed("chats_read").description).toBe(listedDescription(SPLIT_TOOL_DESCRIPTIONS.chats.read));
+    expect(listed("scheduled_messages_write").description).toBe(listedDescription(SPLIT_TOOL_DESCRIPTIONS.scheduledMessages.write));
   });
 
   it("each half's description names exactly its own actions", () => {
