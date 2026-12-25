@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.5
+
+- Fix: `campaigns` create sends `from`, so a campaign goes out from the number you name instead of the default connection (serenix-com/Blueticks#1634, #28).
+
 ## 1.4.4
 
 - Fix: `chats_write` `mark_read`, `react`, `archive`, `unarchive`, `chats_read` `get_poll_results` and `contacts list` now accept `number` (a numberId or E.164 phone), `engine` and `engine_id`, so an account with several WhatsApp numbers acts on the one you name instead of its default engine (#2106). `groups leave` honours the same selector (#2102). Tool definitions re-synced from the backend.
