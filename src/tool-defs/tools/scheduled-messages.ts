@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { UPLOAD_FILE_ID_PATTERN } from "../vendor/upload-file-id";
 import type { BlueticksSurface } from "../surface";
 import { actionSchemaToJsonSchema } from "../schema";
 import { toolErrorResult, type ToolResult } from "../errors";
@@ -8,20 +9,15 @@ const SendArgs = z
     to: z.string().min(3),
     text: z.string().optional(),
     media_url: z.string().url().optional(),
-    // Inline media without a hosted URL: base64 bytes (bare or a data: URL).
-    // `media_mime_type` sets the content-type for a BARE base64 string.
     media_base64: z.string().optional(),
     media_kind: z.enum(["image", "video", "audio", "document", "sticker", "voice", "gif"]).optional(),
     media_mime_type: z.string().optional(),
     media_filename: z.string().optional(),
     media_caption: z.string().optional(),
-    // BE#253 — participant JIDs to @mention in a group send. Sets the real
-    // WhatsApp mention (highlight + notification); write the visible @name in `text`.
+    file_id: z.string().regex(UPLOAD_FILE_ID_PATTERN).optional()
+      .describe('A file from create_upload (PUT its bytes first). Wins over media_url / media_base64.'),
     mentions: z.array(z.string()).optional()
       .describe('Participant JIDs to @mention in a group (e.g. ["12025550101@c.us"]).'),
-    // Send a poll. Mutually exclusive with text/media_url. WhatsApp
-    // poll questions cap at 255 chars; option labels at 100 chars; up
-    // to 12 options. Validation lives at /v1/messages.
     poll: z
       .object({
         question: z.string().min(1).max(255),
@@ -31,7 +27,6 @@ const SendArgs = z
       .strict()
       .optional(),
     send_at: z.string().datetime({ offset: true }).optional(),
-    // #734 — repeat the scheduled message (requires send_at; exactly one of ends_after / ends_on).
     recurrence: z
       .object({
         frequency: z.enum(["daily", "weekly", "monthly", "yearly"]),
@@ -49,16 +44,16 @@ const SendArgs = z
       .min(1)
       .max(64)
       .optional()
-      .describe('WhatsApp number to send from (e.g. "+15550001234"). Must be a connected number: a match is honoured, a mismatch is rejected (409 SENDER_MISMATCH, naming the valid number) and nothing is sent. Omit for the default connection.'),
-    // #1300 — agents only: the calendar event (organized by the owner) that holds the recipient's number. Required, and
-    // checked server-side, when a scheduled agent run sends to a number outside its chat; ignored for everyone else.
+      .describe('WhatsApp number to send from (e.g. "+15550001234"). Immediate sends: must be a connected number, a mismatch is rejected (409 SENDER_MISMATCH, naming the valid number) and nothing is sent. With send_at: must be one of the account\'s numbers; the message and every recurrence are sent only from it, and fail if it cannot send in time. The number must be connected through a Gateway or an up-to-date extension (5.9.86 or later). Omit for the default connection.'),
     source_event_id: z.string().min(1).max(256).optional(),
-    // #1729 — agents only: the owner's audience (public audience id) that holds the recipient; alternative to source_event_id. Checked server-side: the audience must carry an outbound attestation, and a number gets at most 3 agent-initiated sends until it replies.
     source_audience_id: z.string().min(1).max(256).optional(),
-    // #1300 — agents only: the reminder slot (e.g. "T-7d"). A later send with the same event+recipient+kind and a new send_at REPLACES the queued one.
     reminder_kind: z.string().min(1).max(32).optional(),
-    // #194 — display name for the recipient, shown in the scheduled-message
-    // list. Optional; resolved automatically when omitted.
+    cancel_if_replied: z
+      .boolean()
+      .optional()
+      .describe(
+        'Follow-up that stands down when the recipient answers: if they reply before send_at, this message is cancelled and never sent. Requires send_at; not combined with recurrence.',
+      ),
     recipient_name: z
       .string()
       .min(1)
@@ -80,7 +75,6 @@ const ListArgs = z
     status: z
       .enum(['pending', 'confirmed', 'received', 'read', 'played', 'failed'])
       .optional(),
-    // #741 — a sent scheduled message is soft-deleted, so it is hidden by default.
     include_sent: z
       .boolean()
       .optional()
@@ -88,7 +82,6 @@ const ListArgs = z
         'Include messages already SENT (default false). A cancelled message is never ' +
           'included. Pair with chat_id to answer "what has this contact already been sent?".',
       ),
-    // #741 — the preview thumbnail is an ~83 KB embedded image per row; omitted by default.
     include_preview: z
       .boolean()
       .optional()
@@ -109,19 +102,18 @@ const UpdateArgs = z
   })
   .strict();
 
-// #1300: an agent's cancel-by-event (source_event_id) is handled in mcp/services/internal-api.ts from the flat registration
-// args, so the per-action schema (what ChatGPT's list is built from) stays exactly as it was: id required.
+const CreateUploadArgs = z
+  .object({
+    content_type: z.string().min(3).max(255).describe('MIME type of the file, e.g. application/pdf. The PUT must send exactly this Content-Type.'),
+    size_bytes: z.number().int().positive().describe('Exact size of the file in bytes (at most 16 MB).'),
+    filename: z.string().min(1).max(255).optional(),
+  })
+  .strict();
+
 const CancelArgs = z.object({ id: z.string() }).strict();
 
 const AckArgs = z
   .object({
-    // Each entry is a WhatsApp wire message key (e.g.
-    // `false_12345@c.us_3EB0...`) — NOT the internal message `id`
-    // returned by `send`. Pull these from `waMessageKey._serialized` on the
-    // response of `scheduled_messages.get` (or `list`), or from
-    // `chats.list_messages`. `waMessageKey` is null on a
-    // freshly-`pending` message — wait for the lifecycle to advance to
-    // `confirmed`/`received` before you can ack-check.
     message_keys: z.array(z.string().min(1)).min(1).max(200),
   })
   .strict();
@@ -133,6 +125,7 @@ const actions = {
   update: UpdateArgs,
   cancel: CancelArgs,
   ack: AckArgs,
+  create_upload: CreateUploadArgs,
 };
 
 type MessagesInput =
@@ -141,17 +134,22 @@ type MessagesInput =
   | ({ action: "list" } & z.infer<typeof ListArgs>)
   | ({ action: "update" } & z.infer<typeof UpdateArgs>)
   | ({ action: "cancel" } & z.infer<typeof CancelArgs>)
-  | ({ action: "ack" } & z.infer<typeof AckArgs>);
+  | ({ action: "ack" } & z.infer<typeof AckArgs>)
+  | ({ action: "create_upload" } & z.infer<typeof CreateUploadArgs>);
 
 const messagesTool = {
   name: "scheduled_messages" as const,
   description: [
     "Send, list, edit, cancel, or look up the status of WhatsApp messages.",
     "Available actions:",
-    "  - send: send a message now (or schedule for later via send_at; add recurrence {frequency daily|weekly|monthly|yearly, interval?, by_weekday?, ends_after|ends_on, timezone?} to repeat it). Use",
+    "  - send: send a message now (or schedule for later via send_at; add recurrence {frequency daily|weekly|monthly|yearly, interval?, by_weekday?, ends_after|ends_on, timezone?} to repeat it; cancel_if_replied=true cancels a scheduled send if the recipient replies before send_at, e.g. a follow-up). Use",
     "    `text` for plain text, `media_url` for image/video/document, or",
     "    `poll: {question, options, allow_multiple?}` for a WhatsApp poll.",
     "    The three are mutually exclusive — exactly one of text/media/poll.",
+    "    A number that goes up by 1 with each repeat (\"instalment 20/119\", then 21/119…): write",
+    "    `{{n=20}}` in `text` where it goes (20 = the number in the FIRST message); every later",
+    "    message of the series gets the next number. Set ends_after to the messages left (119-20+1).",
+    "    If the series' text is edited later, the counting stops and the edited text is kept.",
     "    Optionally pass `recipient_name` to set the label shown in the",
     "    scheduled-message list; omit it to have it resolved automatically.",
     "  - get: retrieve a single message by id",
@@ -171,6 +169,10 @@ const messagesTool = {
     "    `text`, `media_url`, `media_caption`, `send_at` (any subset).",
     "  - cancel: cancel a queued message that hasn't dispatched yet.",
     "  - ack: batch lookup of delivery + read acknowledgements for up to 200 message keys",
+    "  - create_upload: get a link for a file too large to put in the call (content_type, size_bytes,",
+    "    filename?). PUT the raw bytes to `upload_url` with `headers`, then send with `file_id`.",
+    "    `read_url` downloads the file. The file is deleted 24 hours after this call, so a send",
+    "    scheduled later than that is refused.",
     "",
     "Identifier model (important for chaining send → ack):",
     "  - `id` is the internal Blueticks message id, returned by `send` and",
@@ -185,7 +187,7 @@ const messagesTool = {
     "    `confirmed`/`received` to obtain it.",
     "",
     "Examples:",
-    "  - send: 'message +972544325389 — your appointment is tomorrow at 10am'",
+    "  - send: 'message +12025550109 — your appointment is tomorrow at 10am'",
     "  - get: 'what\\'s the status of message msg_abc?'",
     "  - list: 'show me my scheduled messages' (status: 'pending')",
     "  - update: 'reschedule msg_abc to send tomorrow at 5pm'",
@@ -193,7 +195,6 @@ const messagesTool = {
     "  - ack: 'were these 3 messages read?' (message_keys come from get/list `waMessageKey._serialized`)",
   ].join("\n"),
   inputSchema: actionSchemaToJsonSchema(actions),
-  // Per-action argument schemas (clients that expose one tool per action).
   actionSchemas: actions,
   annotations: {
     send: {},
@@ -202,6 +203,7 @@ const messagesTool = {
     update: {},
     cancel: { destructiveHint: true },
     ack: { readOnlyHint: true },
+    create_upload: {},
   },
   parse(input: unknown): MessagesInput {
     const { action, ...args } = z.object({ action: z.string() }).passthrough().parse(input);
@@ -212,6 +214,7 @@ const messagesTool = {
       case "update": return { action, ...actions.update.parse(args) };
       case "cancel": return { action, ...actions.cancel.parse(args) };
       case "ack": return { action, ...actions.ack.parse(args) };
+      case "create_upload": return { action, ...actions.create_upload.parse(args) };
       default: throw new Error("Unsupported tool action");
     }
   },
@@ -225,13 +228,11 @@ const messagesTool = {
             text: input.text,
             media_url: input.media_url,
             ...(input.media_base64 !== undefined && { media_base64: input.media_base64 }),
+            ...(input.file_id !== undefined && { file_id: input.file_id }),
             ...(input.media_kind !== undefined && { media_kind: input.media_kind }),
             ...(input.media_mime_type !== undefined && { media_mime_type: input.media_mime_type }),
             ...(input.media_filename !== undefined && { media_filename: input.media_filename }),
             media_caption: input.media_caption,
-            // Zod's optional-on-wrapper inference loses inner-field
-            // requiredness in some TS pipelines, so surface the
-            // shape explicitly when the caller passed a poll object.
             ...(input.poll
               ? {
                   poll: {
@@ -243,9 +244,17 @@ const messagesTool = {
               : {}),
             send_at: input.send_at,
             ...(input.recurrence !== undefined && { recurrence: input.recurrence }),
+            ...(input.cancel_if_replied !== undefined && { cancel_if_replied: input.cancel_if_replied }),
             from: input.from,
             recipient_name: input.recipient_name,
             mentions: input.mentions,
+          });
+          break;
+        case "create_upload":
+          data = await client.messages.createUpload({
+            content_type: input.content_type,
+            size_bytes: input.size_bytes,
+            ...(input.filename !== undefined && { filename: input.filename }),
           });
           break;
         case "get":
@@ -273,8 +282,6 @@ const messagesTool = {
           data = await client.messages.cancel(input.id);
           break;
         case "ack":
-          // Batch ack lookup lives on the chats resource in the SDK
-          // (v3.4.x): each key is `false_<jid>_<id>`, addressable by chat.
           data = await client.chats.batchMessageAcks({ message_keys: input.message_keys });
           break;
       }

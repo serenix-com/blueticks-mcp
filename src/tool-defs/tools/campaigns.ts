@@ -71,7 +71,6 @@ const campaignsTool = {
     "  - pause: 'pause campaign 6a37b9a44919fa7098017a65'",
   ].join("\n"),
   inputSchema: actionSchemaToJsonSchema(actions),
-  // Per-action argument schemas (clients that expose one tool per action).
   actionSchemas: actions,
   annotations: {
     list: { readOnlyHint: true },
@@ -91,8 +90,6 @@ const campaignsTool = {
           );
           break;
         case "create":
-          // Required fields go directly; optional ones are spread only when
-          // present so the SDK doesn't see explicit `undefined` slots.
           data = await client.campaigns.create({
             name: input.name,
             audience_id: input.audience_id,

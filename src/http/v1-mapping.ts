@@ -67,12 +67,14 @@ interface V1SendCommon {
   from?: string;
   recipientName?: string;
   mentions?: string[];
+  cancelIfReplied?: boolean;
 }
 
 export type V1SendBody =
   | (V1SendCommon & { type: "poll"; pollQuestion: string; pollOptions: string[]; pollAllowMultiple?: boolean })
   | (V1SendCommon & {
       type: "media";
+      mediaFileId?: string;
       mediaUrl?: string;
       mediaBase64?: string;
       mediaKind?: string;
@@ -101,6 +103,7 @@ export function buildScheduledSendBody(body: ScheduledSendArgs): V1SendBody {
       ...(r.timezone !== undefined && { timezone: r.timezone }),
     };
   }
+  if (body.cancel_if_replied !== undefined) common.cancelIfReplied = body.cancel_if_replied;
   if (body.from !== undefined) common.from = body.from;
   if (body.recipient_name !== undefined) common.recipientName = body.recipient_name;
   if (body.mentions !== undefined) common.mentions = body.mentions;
@@ -114,11 +117,11 @@ export function buildScheduledSendBody(body: ScheduledSendArgs): V1SendBody {
       ...common,
     };
   }
-  if (body.media_url || body.media_base64) {
+  if (body.media_url || body.media_base64 || body.file_id) {
     return {
       type: "media",
-      // mediaUrl wins over mediaBase64, as in v1: send only the winning source.
-      ...(body.media_url ? { mediaUrl: body.media_url } : { mediaBase64: body.media_base64 }),
+      // file_id wins over mediaUrl, which wins over mediaBase64 (v1's precedence): send only one source.
+      ...(body.file_id ? { mediaFileId: body.file_id } : body.media_url ? { mediaUrl: body.media_url } : { mediaBase64: body.media_base64 }),
       ...(body.media_kind ? { mediaKind: body.media_kind } : {}),
       ...(body.media_mime_type ? { mediaMimeType: body.media_mime_type } : {}),
       ...(body.media_filename ? { mediaFilename: body.media_filename } : {}),

@@ -5,13 +5,21 @@ import { compact } from "../surface-mapping";
 import { toolErrorResult, type ToolResult } from "../errors";
 
 const BoardId = z.string().min(1);
+const BOARD_ID_PATTERN = /^[a-f\d]{24}$/i;
+
+function badBoardId(input: { board_id?: unknown }): ToolResult | null {
+  const id = input.board_id;
+  if (typeof id === "string" && BOARD_ID_PATTERN.test(id.trim())) return null;
+  const message =
+    typeof id === "string" && id.trim() !== ""
+      ? "board_id must be a board id (24 hex characters) returned by boards.list_boards. A chat id, group id or phone number is not a board id."
+      : "boards needs a board_id (24 hex characters) returned by boards.list_boards.";
+  return toolErrorResult({ statusCode: 400, code: "bad_request", message, details: [{ path: "board_id", code: "invalid_board_id", message }] });
+}
 const ItemId = z.string().min(1);
 
-// Custom cell values keyed by column TITLE (e.g. "Source", "Company", "Value").
-// Status/priority/due_date are NOT cells — they have their own fields.
 const Cells = z.record(z.union([z.string(), z.number()]));
 
-// Provenance for an AI-extracted item — where in WhatsApp it came from.
 const Source = z
   .object({
     chat_id: z.string().optional(),
@@ -22,7 +30,6 @@ const Source = z
   })
   .strict();
 
-// One item body — shared by create_item and (as an array element) bulk_upsert.
 const ItemBody = z
   .object({
     text: z.string().min(1).max(2000),
@@ -44,8 +51,6 @@ const ListBoardsArgs = z
 
 const CreateBoardArgs = z
   .object({
-    // Built-in domain OR a custom entity_kind — at least one is required (the
-    // server rejects a create with neither).
     domain: z
       .string()
       .min(1)
@@ -170,8 +175,6 @@ const boardsTool = {
     "Domains: built-in 'tasks' (to-dos), 'leads' (sales prospects), 'invoices' (bills/receipts) — plus a NEW board for any other entity type via `create_board {entity_kind, description}`. Each conversation's memory is isolated to you automatically — you never need to pass an agent id.",
   ].join("\n"),
   inputSchema: actionSchemaToJsonSchema(actions),
-  // Every board action is treated as an active memory operation (not read-only)
-  // and none hard-deletes (soft-delete only) — hence non-destructive.
   annotations: {
     list_boards: { readOnlyHint: false, destructiveHint: false },
     create_board: { readOnlyHint: false, destructiveHint: false },
@@ -190,6 +193,10 @@ const boardsTool = {
         );
       }
       const boards = client.boards;
+      if (input.action !== "list_boards" && input.action !== "create_board") {
+        const bad = badBoardId(input);
+        if (bad) return bad;
+      }
       let data: unknown;
       switch (input.action) {
         case "list_boards":

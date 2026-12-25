@@ -1,10 +1,3 @@
-/**
- * #496 — the closed set of `errorCode` values an MCP failure event can carry.
- *
- * Raw codes are open-ended (SDK `err.code`, Feathers `className`, ad-hoc `error` strings), so
- * grouping `mcp_tool_failed` by them splits one cause into many rows. Every failure is mapped
- * onto this set, so the analytics column is never null and never unbounded.
- */
 export const MCP_ERROR_CODES = [
   'no_engine_connected',
   'engine_not_ready',
@@ -16,7 +9,6 @@ export const MCP_ERROR_CODES = [
   'rate_limited',
   'bad_request',
   'not_found',
-  // #504: a by-key message lookup missed, most often because WA Web unloaded the message.
   'not_loaded',
   'conflict',
   'unprocessable',
@@ -32,7 +24,6 @@ export type McpErrorCode = (typeof MCP_ERROR_CODES)[number];
 
 const KNOWN = new Set<string>(MCP_ERROR_CODES);
 
-/** Raw code spellings that mean one of the closed codes. */
 const ALIASES: Readonly<Record<string, McpErrorCode>> = {
   unauthorized: 'not_authenticated',
   too_many_requests: 'rate_limited',
@@ -46,7 +37,6 @@ const ALIASES: Readonly<Record<string, McpErrorCode>> = {
   gateway_timeout: 'timeout',
   bad_gateway: 'unavailable',
   service_unavailable: 'unavailable',
-  // #496: the engine's own 403 code; keeps it classified as forbidden even without an HTTP status.
   not_authorized: 'forbidden',
   not_implemented: 'unavailable',
   general_error: 'internal_error',
@@ -71,10 +61,6 @@ function fromStatus(status: number | undefined): McpErrorCode | undefined {
   }
 }
 
-/**
- * Map a raw code (and/or HTTP status) onto the closed set. Never returns undefined: a failure
- * we cannot classify is `unknown`, which is a countable row, not a silent null.
- */
 export function classifyMcpError(raw: string | undefined, status?: number): McpErrorCode {
   const norm = raw?.trim().toLowerCase().replace(/-/g, '_');
   if (norm) {

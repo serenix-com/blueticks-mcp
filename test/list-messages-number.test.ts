@@ -24,8 +24,8 @@ async function readQuery(input: Record<string, unknown>): Promise<(k: string) =>
 
 describe("list_messages number selector (#2104)", () => {
   it("forwards an E.164 number as phone", async () => {
-    const q = await readQuery({ action: "list_messages", chat_id: "1@c.us", number: "+972501234567" });
-    expect(q("phone")).toBe("+972501234567");
+    const q = await readQuery({ action: "list_messages", chat_id: "1@c.us", number: "+12025550152" });
+    expect(q("phone")).toBe("+12025550152");
   });
 
   it("forwards a 24-hex number id as numberId", async () => {

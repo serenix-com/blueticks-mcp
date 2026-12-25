@@ -3,9 +3,6 @@ import type { BlueticksSurface } from "../surface";
 import { actionSchemaToJsonSchema } from "../schema";
 import { toolErrorResult, type ToolResult } from "../errors";
 
-// #1457: tasks on the user's OWN UI boards (the boards of the Blueticks web app). The AI memory
-// boards (the `boards` tool) and audience boards are out of reach: the in-process adapter scopes
-// every call to UI boards, so a memory board id 404s here.
 const BoardId = z.string().min(1).max(100);
 const TaskId = z.string().min(1).max(100);
 const Label = z.string().min(1).max(120);
@@ -36,7 +33,7 @@ const actions = {
     offset: Offset.optional(),
   }).strict(),
   create_task: z.object({
-    board_id: BoardId,
+    board_id: BoardId.optional(),
     text: z.string().min(1).max(2000),
     status: Label.optional(),
     priority: Label.optional(),
@@ -65,7 +62,6 @@ type TasksInput =
   | ({ action: "create_task" } & z.infer<typeof actions.create_task>)
   | ({ action: "update_task" } & z.infer<typeof actions.update_task>);
 
-/** What the MCP layer hands over: the flat object (every per-action field optional). */
 type TasksFlatInput = { action: string; [field: string]: unknown };
 
 function parseInput(input: TasksFlatInput): TasksInput {
@@ -89,7 +85,9 @@ const tasksTool = {
     "  - list_boards: {limit?, offset?} lists the boards, newest first, with their task counts.",
     "  - get_board: {board_id} returns one board with its columns and the labels its status and priority columns accept.",
     "  - list_tasks: {board_id, status?, updated_since?, limit?, offset?} lists the tasks of a board.",
-    "  - create_task: {board_id, text, status?, priority?, due_date?, cells?, source?, allow_duplicate?} adds a task.",
+    "  - create_task: {board_id?, text, status?, priority?, due_date?, cells?, source?, allow_duplicate?} adds a task.",
+    "    Without board_id it goes on the user's only board; a user with no board gets one (\"My tasks\", named in the user's language) opened for this task.",
+    "    With several boards board_id is required.",
     "    status and priority are option LABELS of the board (an unknown label is rejected); cells are other columns by title.",
     "    A task whose text matches an existing task on the board is merged into it (merged: true) unless allow_duplicate is true.",
     "  - update_task: {board_id, task_id, text?, status?, priority?, due_date?, cells?, deleted?, note?} changes one task.",

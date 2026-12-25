@@ -4,8 +4,6 @@ import { actionSchemaToJsonSchema } from "../schema";
 import { toolErrorResult, type ToolResult } from "../errors";
 import { LEAD_STAGES, MAX_FIELD_NAME_CHARS, MAX_FIELD_VALUE_CHARS, MAX_LEAD_FIELDS } from "../backend-shims";
 
-// `chat_id` is the conversation this session serves: the agent-token cap is resource-scoped to the session's own
-// chat, so a call naming another chat (or none) is refused at the caps gate.
 const actions = {
   save: z.object({
     chat_id: z.string().min(1).max(200),
@@ -19,7 +17,6 @@ const actions = {
 
 type QualifyLeadToolInput = { action: "save" } & z.infer<typeof actions.save>;
 
-/** What the MCP layer hands over: the flat object. */
 type QualifyLeadFlatInput = { action: string; [field: string]: unknown };
 
 function parseInput(input: QualifyLeadFlatInput): QualifyLeadToolInput {

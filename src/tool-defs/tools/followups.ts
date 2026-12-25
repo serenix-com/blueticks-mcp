@@ -3,9 +3,6 @@ import type { BlueticksSurface } from "../surface";
 import { actionSchemaToJsonSchema } from "../schema";
 import { toolErrorResult, type ToolResult } from "../errors";
 
-// Every action names the chat (`chat_id`, the conversation this session serves): the agent-token caps are
-// resource-scoped to the session's own chat, and a call without a chat id would be refused at the caps gate.
-// There is deliberately NO recipient field: "chat" goes to that customer, "owner" to the owner's operator chat.
 const ChatId = z.string().min(1).max(200);
 
 const actions = {
@@ -33,7 +30,6 @@ type FollowupsInput =
   | ({ action: "list" } & z.infer<typeof actions.list>)
   | ({ action: "cancel" } & z.infer<typeof actions.cancel>);
 
-/** What the MCP layer hands over: the flat object (every per-action field optional). */
 type FollowupsFlatInput = { action: string; [field: string]: unknown };
 
 function parseInput(input: FollowupsFlatInput): FollowupsInput {

@@ -9,6 +9,9 @@
 // belongs to the read half when its tool-def annotation is `readOnlyHint: true`,
 // the rule hosted uses for both the split and its OAuth write-gate.
 //
+// Also not listed: `agent_messages` and the chats action `resolve_identity`.
+// Hosted lists both, but no /v1 route serves them to an API key.
+//
 // Not listed: `agents` and `agent_schedules` (hosted lists them only behind the
 // Claude-agents feature gate, and /v1 has no route for them yet), and the
 // agent-session tools (calendar, followups, images, ...), which an API-key
@@ -99,13 +102,29 @@ function toSource<I extends { action: string }>(tool: SourceTool<I>): Source {
   };
 }
 
+/** Hosted actions this package cannot run: they are not listed, described or accepted. */
+const UNSUPPORTED_CHAT_ACTIONS: ReadonlySet<string> = new Set(["resolve_identity"]);
+/** The only argument of those actions. */
+const UNSUPPORTED_CHAT_PROPERTIES: ReadonlySet<string> = new Set(["ids"]);
+
+/** A hosted description as this package serves it: no unsupported action, and no upload read link (/v1 returns none). */
+export const listedDescription = (text: string): string =>
+  text
+    .replace(" and read_url (downloads the file)", "")
+    .split("\n")
+    .filter((line) => ![...UNSUPPORTED_CHAT_ACTIONS].some((action) => line.startsWith(`  - ${action}:`)))
+    .join("\n");
+
 const HALF_HINTS: Readonly<Record<ToolHalf, ToolHints>> = {
   read: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   write: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 };
 
 function splitTool(internal: SplitToolKey, source: Source, titles: Readonly<Record<ToolHalf, string>>): ManifestTool[] {
-  const all = Object.keys(source.annotations);
+  const all = Object.keys(source.annotations).filter((a) => !UNSUPPORTED_CHAT_ACTIONS.has(a));
+  const shared = Object.fromEntries(
+    Object.entries(source.inputSchema.properties).filter(([name]) => !UNSUPPORTED_CHAT_PROPERTIES.has(name)),
+  );
   const isRead = (a: string): boolean => source.annotations[a]?.readOnlyHint === true;
   const actions: Record<ToolHalf, string[]> = {
     read: all.filter(isRead),
@@ -119,10 +138,10 @@ function splitTool(internal: SplitToolKey, source: Source, titles: Readonly<Reco
     const own = new Set(actions[half]);
     return {
       name,
-      description: SPLIT_TOOL_DESCRIPTIONS[internal][half],
+      description: listedDescription(SPLIT_TOOL_DESCRIPTIONS[internal][half]),
       inputSchema: {
         ...source.inputSchema,
-        properties: { ...source.inputSchema.properties, action: { type: "string", enum: actions[half] } },
+        properties: { ...shared, action: { type: "string", enum: actions[half] } },
       },
       annotations: { title: titles[half], ...HALF_HINTS[half] },
       dispatch(input, client) {
@@ -145,7 +164,7 @@ function splitTool(internal: SplitToolKey, source: Source, titles: Readonly<Reco
 function wholeTool(internal: UnsplitToolKey, source: Source, annotations: ToolHints): ManifestTool {
   return {
     name: MCP_TOOL_NAMES[internal],
-    description: DEFAULT_TOOL_DESCRIPTIONS[internal],
+    description: listedDescription(DEFAULT_TOOL_DESCRIPTIONS[internal]),
     inputSchema: source.inputSchema,
     annotations,
     dispatch: source.dispatch,

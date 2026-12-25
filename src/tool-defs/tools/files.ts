@@ -3,16 +3,10 @@ import type { BlueticksSurface } from "../surface";
 import { actionSchemaToJsonSchema } from "../schema";
 import { toolErrorResult, type ToolResult } from "../errors";
 
-// A file reference: EITHER a WhatsApp message_key (a document/image sent in a
-// chat) OR a plain url. `[file received]` turn messages carry the exact
-// message_key / url to pass here.
 const IdentifyArgs = z
   .object({
     message_key: z.string().min(1).optional(),
     url: z.string().min(1).optional(),
-    // I3 (final review) — a third source: the upload_id of a file the user
-    // attached to THIS chat (btgpt/builder UI upload), resolved owner-scoped
-    // server-side to a short-TTL signed read URL for the original object.
     upload_id: z.string().min(1).optional(),
     filename: z.string().min(1).max(300).optional(),
   })
@@ -56,8 +50,6 @@ const filesTool = {
   ].join("\n"),
   inputSchema: actionSchemaToJsonSchema(actions),
   annotations: {
-    // identify is read-only; ingest_invoice writes (creates a row + attaches a
-    // file). The union is annotated as a side-effecting tool.
     identify: { readOnlyHint: true, destructiveHint: false },
     ingest_invoice: { readOnlyHint: false, destructiveHint: false },
   },

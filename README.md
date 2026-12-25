@@ -57,20 +57,20 @@ Twelve tools. Each takes an `action` argument. `chats` and `scheduled_messages` 
 
 | Tool | Actions |
 |---|---|
-| `chats_read` | `list`, `get_latest`, `search`, `get`, `list_messages`, `get_media`, `get_participants`, `get_poll_results` |
+| `chats_read` | `list`, `get_latest`, `search`, `get`, `list_messages`, `get_media`, `get_participants`, `get_poll_results`, `inbox` |
 | `chats_write` | `mark_read`, `react`, `archive`, `unarchive`, `load_more_history`, `send_message_text`, `send_message_media`, `send_message_poll`, `send_button_reply` |
-| `contacts` | `list`, `get_profile_picture` |
+| `contacts` | `list`, `get_profile_picture`, `common_groups` |
 | `groups` | `get`, `create`, `update`, `leave`, `get_picture`, `set_picture`, `remove_picture` |
 | `scheduled_messages_read` | `get`, `list`, `ack` |
-| `scheduled_messages_write` | `send`, `update`, `cancel` |
+| `scheduled_messages_write` | `send`, `update`, `cancel`, `create_upload` |
 | `audiences` | `list`, `create`, `get`, `update`, `delete`, `append_contacts`, `update_contact`, `remove_contact` |
 | `campaigns` | `list`, `create`, `get`, `pause`, `resume`, `cancel` |
 | `tasks` | `list_boards`, `get_board`, `list_tasks`, `create_task`, `update_task` |
-| `webhooks` | `list`, `create`, `get`, `update`, `delete` |
+| `webhooks` | `list`, `create`, `get`, `update`, `delete`, `test` |
 | `engine` | `status`, `logout`, `reload` |
 | `utils` | `validate_phone`, `link_preview`, `current_date_time` |
 
-The tool names, actions, descriptions and server instructions match what an API-key connection sees on the hosted connector at `https://api.blueticks.co/mcp`. Only `agents` and `agent_schedules` are missing, because the public `/v1` API has no routes for them yet. The old names `chats` and `scheduled_messages` are not listed but are still accepted on a call.
+The tool names, actions, descriptions and server instructions match what an API-key connection sees on the hosted connector at `https://api.blueticks.co/mcp`. `chats resolve_identity`, `agent_messages`, `agents` and `agent_schedules` are missing, because the public `/v1` API has no routes for them yet. The old names `chats` and `scheduled_messages` are not listed but are still accepted on a call.
 
 ### Upgrading to 1.4.0
 
