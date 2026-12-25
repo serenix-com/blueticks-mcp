@@ -9,25 +9,24 @@ const actions = {
   current_date_time: z.object({}).strict(),
 };
 
-/**
- * Default timezone for the user-local clock. The MCP host runs in the gateway
- * pod (UTC), so a bare `new Date()` mislabels the user's day/weekend — the
- * model computed "last weekend" as Sat–Sun UTC instead of the Israeli Fri–Sat.
- * Until a per-user locale/timezone source is wired in here, default to the
- * product's primary market.
- * TODO: source the user's timezone (workspace locale / profile) when available.
- */
 export const DEFAULT_USER_TIMEZONE = 'Asia/Jerusalem';
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-/**
- * Build the current-date-time payload in the USER's timezone (weekday +
- * offset-bearing local ISO), while keeping the UTC `iso`/`unix_ms` for any
- * absolute-time math. Pure over an injected `now` + `tz` so it's unit-testable.
- */
+const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
+
+export function withLocalTimes<T>(data: T, tz: string): T {
+  const walk = (value: unknown, key: string): unknown => {
+    if (typeof value === 'string') return UTC_INSTANT.test(value) && !/cursor/i.test(key) ? buildCurrentDateTime(new Date(value), tz).local_iso : value;
+    if (Array.isArray(value)) return value.map((v) => walk(v, key));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v, k)]));
+    return value;
+  };
+  return walk(data, '') as T;
+}
+
 export function buildCurrentDateTime(now: Date, tz: string = DEFAULT_USER_TIMEZONE) {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
@@ -52,18 +51,12 @@ export function buildCurrentDateTime(now: Date, tz: string = DEFAULT_USER_TIMEZO
   const h = Number(parts.hour);
   const mi = Number(parts.minute);
   const s = Number(parts.second);
-  // Offset = (wall-clock interpreted as UTC) − (actual instant). Positive east
-  // of UTC (Israel is +02:00 / +03:00 DST).
   const offsetMinutes = Math.round((Date.UTC(y, mo - 1, d, h, mi, s) - now.getTime()) / 60000);
   const sign = offsetMinutes >= 0 ? '+' : '-';
   const abs = Math.abs(offsetMinutes);
   const offsetStr = `${sign}${pad2(Math.floor(abs / 60))}:${pad2(abs % 60)}`;
 
   const localDate = `${parts.year}-${parts.month}-${parts.day}`;
-  // LLM date arithmetic is unreliable (a live run computed "last weekend" as
-  // 4-5 July when today was Friday 10 July — off by one AND Sat-Sun instead of
-  // the Israeli Fri-Sat). Derive the windows in code so the model copies them
-  // verbatim instead of counting days.
   const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const dow = WEEKDAYS.indexOf(parts.weekday ?? '');
   const addDays = (dateStr: string, delta: number): string => {
@@ -72,26 +65,18 @@ export function buildCurrentDateTime(now: Date, tz: string = DEFAULT_USER_TIMEZO
     dt.setUTCDate(dt.getUTCDate() + delta);
     return dt.toISOString().slice(0, 10);
   };
-  // Israeli weekend = Friday+Saturday. "Last weekend" = the most recent
-  // COMPLETED Fri-Sat pair: the latest Saturday strictly before today, and the
-  // Friday preceding it. (On a Saturday, the in-progress weekend is "this
-  // weekend", so last weekend is the previous pair.)
   const daysSinceSaturday = (((dow - 6) + 7) % 7) || 7;
   const lastWeekendSaturday = addDays(localDate, -daysSinceSaturday);
   const lastWeekendFriday = addDays(lastWeekendSaturday, -1);
 
   return {
-    // UTC — the absolute instant (unchanged contract).
     iso: now.toISOString(),
     unix_ms: now.getTime(),
-    // User-local — the fields the model should reason about for "today",
-    // "this weekend", weekday names, etc.
     local_iso: `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${offsetStr}`,
     local_date: localDate,
-    weekday: parts.weekday,
+    weekday: parts.weekday ?? '',
     timezone: tz,
     offset_minutes: offsetMinutes,
-    // Pre-derived relative windows — copy these verbatim, do NOT re-derive.
     derived: {
       last_weekend: {
         friday: lastWeekendFriday,
@@ -124,12 +109,11 @@ const utilsTool = {
     "      since/until) — never count days yourself.",
     "",
     "Examples:",
-    "  - validate_phone: 'is +972544325389 on WhatsApp?'",
+    "  - validate_phone: 'is +12025550109 on WhatsApp?'",
     "  - link_preview: 'preview https://blueticks.co for me'",
     "  - current_date_time: 'what time is it for me right now?'",
   ].join("\n"),
   inputSchema: actionSchemaToJsonSchema(actions),
-  // Per-action argument schemas (clients that expose one tool per action).
   actionSchemas: actions,
   annotations: {
     validate_phone: { readOnlyHint: true },
@@ -147,11 +131,6 @@ const utilsTool = {
           data = await client.utils.linkPreview({ url: input.url });
           break;
         case "current_date_time": {
-          // Local-only helper — there's no backend endpoint for this and the
-          // SDK doesn't expose it. The MCP host runs in the gateway pod (UTC),
-          // so we render the clock in the USER's timezone (default
-          // Asia/Jerusalem) with a weekday, so the model reasons about the
-          // user's day/weekend — not the pod's UTC day.
           data = buildCurrentDateTime(new Date());
           break;
         }

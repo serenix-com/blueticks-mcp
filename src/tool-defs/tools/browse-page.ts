@@ -56,7 +56,6 @@ const browsePageTool = {
   },
 };
 
-/** A picture: a small text block (where it came from, its size) then the image block; a refusal is text only. */
 function imageResult(outcome: BrowseImageOutcome): ToolResult {
   if (!outcome.image) return { content: [{ type: "text", text: JSON.stringify(outcome) }] };
   return {

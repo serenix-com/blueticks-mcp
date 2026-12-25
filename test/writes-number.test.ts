@@ -5,9 +5,9 @@ import { createClient } from "../src/client";
 import { findTool } from "../src/manifest";
 import { fakeFetch, type SeenRequest } from "./fake-fetch";
 
-const NUM = "+972500000001";
-const CHAT = "972547602737@c.us";
-const KEY = "false_972547602737@c.us_3EB0ABCDEF";
+const NUM = "+12025550160";
+const CHAT = "12025550172@c.us";
+const KEY = "false_12025550172@c.us_3EB0ABCDEF";
 
 async function call(tool: string, input: Record<string, unknown>, route: { method: string; path: RegExp }): Promise<SeenRequest> {
   const f = fakeFetch([{ ...route, body: { success: true, data: {} } }]);
@@ -53,7 +53,7 @@ describe("number selector on contacts list and groups leave (#2106, #2102)", () 
     expect(r.query.phone).toEqual([NUM]);
   });
   it("groups leave honours number and engine_id", async () => {
-    const r = await call("groups", { action: "leave", group_id: "120363000000000000@g.us", number: NUM, engine_id: "e1" }, { method: "DELETE", path: /members\/me/ });
+    const r = await call("groups", { action: "leave", group_id: "120363000000000001@g.us", number: NUM, engine_id: "e1" }, { method: "DELETE", path: /members\/me/ });
     expect(r.query.phone).toEqual([NUM]);
     expect(r.query.engineId).toEqual(["e1"]);
   });

@@ -15,9 +15,6 @@ const ListArgs = z
   .strict();
 const CreateArgs = z.object({ name: z.string().min(1) }).strict();
 const GetArgs = z.object({ audience_id: AudienceId }).strict();
-// `name` is required: the SDK's UpdateAudienceParams demands it, and an
-// "update with no fields" call would 400 anyway. Optional schema here would
-// have masked that mismatch with a runtime error.
 const UpdateArgs = z
   .object({ audience_id: AudienceId, name: z.string().min(1) })
   .strict();
@@ -74,10 +71,9 @@ const audiencesTool = {
     "",
     "Examples:",
     "  - create: 'create an audience called Leads'",
-    "  - append_contacts: 'add +972544325389 to the Leads audience with firstName=Doug, product=Premium'",
+    "  - append_contacts: 'add +12025550109 to the Leads audience with firstName=Doug, product=Premium'",
   ].join("\n"),
   inputSchema: actionSchemaToJsonSchema(actions),
-  // Per-action argument schemas (clients that expose one tool per action).
   actionSchemas: actions,
   annotations: {
     list: { readOnlyHint: true },
@@ -111,9 +107,6 @@ const audiencesTool = {
           data = await client.audiences.delete(input.audience_id);
           break;
         case "append_contacts":
-          // SDK takes (id, contacts[]) — explicit per-element construction
-          // re-asserts the required `to` field that survives zod parsing
-          // but gets lost through TS 6's stricter inference on .min() arrays.
           data = await client.audiences.appendContacts(
             input.audience_id,
             input.contacts.map((c) => ({ to: c.to, variables: c.variables })),
@@ -127,7 +120,6 @@ const audiencesTool = {
           );
           break;
         case "remove_contact":
-          // SDK method is deleteContact
           data = await client.audiences.deleteContact(input.audience_id, input.contact_id);
           break;
       }

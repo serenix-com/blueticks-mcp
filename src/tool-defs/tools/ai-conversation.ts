@@ -6,8 +6,6 @@ import { toolErrorResult, type ToolResult } from "../errors";
 const actions = {
   new_conversation: z
     .object({
-      // Optional short topic/title for the new conversation (also seeds the
-      // conversation title). The group itself is created server-side.
       topic: z.string().max(200).optional(),
     })
     .strict(),

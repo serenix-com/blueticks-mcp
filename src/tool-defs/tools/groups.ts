@@ -4,22 +4,14 @@ import { actionSchemaToJsonSchema } from "../schema";
 import { compact, isPlainRecord } from "../surface-mapping";
 import { toolErrorResult, type ToolResult } from "../errors";
 
-// NOTE: `list` action is omitted — the Blueticks Node SDK's GroupsResource
-// does not expose a `list` method (only `get`, `create`, `update`).
-
 const GroupId = z.string().min(3);
 
 const GetArgs = z
   .object({
     group_id: GroupId,
-    // When true, the returned group carries `participants[]` inline —
-    // a single round-trip instead of a follow-up wa_get_chat_participants
-    // call. Default false.
     include_participants: z.boolean().optional(),
   })
   .strict();
-// BE#600 — models often pass one number (or a comma-separated list) as a bare string;
-// accept it and normalise to the array every layer below expects.
 export function normalizeParticipants(value: unknown): unknown {
   if (typeof value !== "string") return value;
   return value.split(",").map((p) => p.trim()).filter((p) => p.length > 0);
@@ -36,20 +28,13 @@ const UpdateArgs = z
       .object({
         announce: z.boolean().optional(),
         restrict: z.boolean().optional(),
-        // Group description (the "about" text). REST already supported it; the MCP
-        // schema silently stripped it, so an update reported success and changed nothing.
         description: z.string().min(1).max(2048).optional(),
       })
-      // strict: an unknown key must fail loudly, not be dropped while the call "succeeds".
       .strict()
       .optional(),
   })
   .strict();
 
-// `leave` ends THIS account's membership, so on a multi-Number account it must say which Number leaves. `from` is
-// the WhatsApp number to leave as (what the send tools call it); `number` is the same selector under the read tools'
-// name. Both go to the v1 number selector: a number that is not the account's is 404 NUMBER_NOT_FOUND, an offline
-// one 409 NUMBER_OFFLINE, and with neither the Number that holds the group leaves (409 AMBIGUOUS_NUMBER if several do).
 const LeaveArgs = z
   .object({
     group_id: GroupId,
@@ -62,13 +47,11 @@ const LeaveArgs = z
 
 const GetPictureArgs = z.object({ group_id: GroupId }).strict();
 const RemovePictureArgs = z.object({ group_id: GroupId }).strict();
-// set_picture: exactly one image source — an https url, or base64 bytes (bare, or a data: URL).
 const SetPictureArgs = z
   .object({
     group_id: GroupId,
     picture_url: z.string().url().refine((u) => u.startsWith("https://"), "picture_url must use https://").optional(),
     picture_base64: z.string().min(1).optional(),
-    // Content-type for a BARE base64 string (a data: URL carries its own). Defaults to image/jpeg.
     picture_mime_type: z.string().max(127).optional(),
   })
   .strict()
@@ -95,23 +78,16 @@ type GroupsInput =
   | ({ action: "set_picture" } & z.infer<typeof SetPictureArgs>)
   | ({ action: "remove_picture" } & z.infer<typeof RemovePictureArgs>);
 
-/**
- * What dispatch can actually receive. The shared OAuth-MCP path validates with the FLAT schema, where
- * `group_id` is optional for every action, so an id-bearing action can arrive without one even though
- * the strict `GroupsInput` says it cannot.
- */
 export type GroupsDispatchInput =
   | GroupsInput
   | { action: "get" | "update"; group_id?: string }
   | ({ action: "leave"; group_id?: string } & Partial<Omit<z.infer<typeof LeaveArgs>, "group_id">>);
 
-/** Just the client surface this tool uses, so a fake can be built to the real method signatures. */
 export type GroupsToolClient = {
   groups: BlueticksSurface["groups"];
   chats: Pick<BlueticksSurface["chats"], "listParticipants">;
 };
 
-/** Type guard: an id-bearing action must carry a well-formed group_id; any other action passes. */
 function hasValidGroupId(input: GroupsDispatchInput): input is GroupsInput {
   if (input.action === "get" || input.action === "update" || input.action === "leave") {
     return GroupId.safeParse(input.group_id).success;
@@ -119,7 +95,6 @@ function hasValidGroupId(input: GroupsDispatchInput): input is GroupsInput {
   return true;
 }
 
-/** A user-input error ToolResult: a raw throw/ZodError would otherwise surface as internal_error/500. */
 function badRequestResult(message: string, details?: { path: string; code: string }[]): ToolResult {
   return {
     isError: true,
@@ -132,8 +107,8 @@ const groupsTool = {
   description: [
     "Create and manage WhatsApp groups via the connected engine.",
     "Available actions:",
-    "  - get: retrieve a group by group_id (e.g. 972...-1597620113@g.us)",
-    "  - create: create a new group with a name and a list of participant phone numbers (`participants` is required: an array of numbers, or one number as a string)",
+    "  - get: retrieve a group by group_id (e.g. 972...-12025550187@g.us)",
+    "  - create: create a new group with a name and a list of participant phone numbers (`participants` is required: an array of numbers, or one number as a string). Every number needs a leading + and the country code (e.g. +12025550109); bare digits and numbers with a leading 0 are rejected.",
     "  - update: rename a group, change its description (settings.description), or its admin/messaging settings",
     "  - get_picture: the group's current picture as a short-lived WhatsApp image url (`url` is null when the group has none)",
     "  - set_picture: set the group picture from `picture_url` (https) or `picture_base64` (bare base64 with optional `picture_mime_type`, or a data: URL). Only group admins can when the group is admins-only-edit (the default for new groups); otherwise 403 not_authorized.",
@@ -146,13 +121,12 @@ const groupsTool = {
     "  - `create` always returns participants[] inline so you can confirm membership immediately.",
     "",
     "Examples:",
-    "  - get: 'fetch group 972...-1597620113@g.us'",
-    "  - create: 'create a group called Crew with +972544325389 and +1234567890'",
+    "  - get: 'fetch group 972...-12025550187@g.us'",
+    "  - create: 'create a group called Crew with +12025550109 and +12025550161'",
     "  - update: 'rename group g@g.us to Sales Team'",
     "  - leave: 'leave group g@g.us'",
   ].join("\n"),
   inputSchema: actionSchemaToJsonSchema(actions),
-  // Per-action argument schemas (clients that expose one tool per action).
   actionSchemas: actions,
   annotations: {
     get: { readOnlyHint: true },
@@ -178,12 +152,6 @@ const groupsTool = {
   },
   async dispatch(rawInput: GroupsDispatchInput, client: GroupsToolClient): Promise<ToolResult> {
     try {
-      // The shared OAuth-MCP path parses with the FLAT input schema, where `group_id` is
-      // optional (it is shared across get/create/update/leave) and dispatch is not re-run
-      // through tool.parse(). So an absent/blank group_id used to reach client.groups.*()
-      // where the engine layer throws a raw "An id must be provided" → internal_error/500
-      // (#1167 RCA-2b). Re-validate it here for the id-bearing actions, returning a clean
-      // bad_request without touching the engine — mirroring the create-args guard below.
       if (!hasValidGroupId(rawInput)) {
         return badRequestResult(`groups.${rawInput.action} needs a group_id (the group's @g.us id).`);
       }
@@ -191,11 +159,6 @@ const groupsTool = {
       let data: unknown;
       switch (input.action) {
         case "get":
-          // Single-round-trip variant (`include: ['participants']`) isn't
-          // exposed by the blueticks SDK yet (v3.4.x). Emulate it by
-          // chaining a chats.listParticipants call and merging the
-          // results — keeps the public MCP shape (`group + participants`)
-          // stable while we wait for the SDK to add the include flag.
           if (input.include_participants) {
             const [group, participants] = await Promise.all([
               client.groups.get(input.group_id),
@@ -207,14 +170,11 @@ const groupsTool = {
           }
           break;
         case "create": {
-          // The shared flat-schema path skips parse(), so re-validate after normalising
-          // (non-empty list, each entry >= 3 chars) before touching the engine.
           const createArgs = actions.create.safeParse({
             name: input.name,
             participants: normalizeParticipants(input.participants),
           });
           if (!createArgs.success) {
-            // A user-input error, not an internal one: a raw ZodError would surface as internal_error/500.
             return badRequestResult(
               "groups.create needs a name and `participants`: a non-empty list of phone numbers (each at least 3 characters).",
               createArgs.error.issues.map((i) => ({ path: i.path.join("."), code: i.code })),
@@ -239,7 +199,6 @@ const groupsTool = {
           data = await client.groups.getPicture(input.group_id);
           break;
         case "set_picture": {
-          // The flat-schema path skips parse(): re-check there is exactly one source.
           const src = SetPictureArgs.safeParse({
             group_id: input.group_id,
             picture_url: input.picture_url,

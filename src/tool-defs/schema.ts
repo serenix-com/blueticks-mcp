@@ -7,14 +7,6 @@ function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/**
- * zod-to-json-schema's `openApi3` target renders `.positive()` / `.gt()` / `.lt()` in the
- * OpenAPI 3.0 style: a BOOLEAN `exclusiveMinimum` / `exclusiveMaximum` beside `minimum` /
- * `maximum`. The Anthropic API (and any draft-07 validator) requires a NUMBER there and
- * rejects the whole tool ("exclusiveMinimum must be number"), which drops the tool from the
- * client. Rewrite the boolean form to the numeric one, recursively, so no tool can emit it:
- * `{minimum: 0, exclusiveMinimum: true}` -> `{exclusiveMinimum: 0}`; `false` -> key dropped.
- */
 export function normalizeExclusiveBounds(node: unknown): unknown {
   if (Array.isArray(node)) {
     return node.map(normalizeExclusiveBounds);
@@ -49,15 +41,6 @@ export interface ActionJsonSchema {
   additionalProperties: false;
 }
 
-/**
- * Convert `{ <actionName>: zodSchemaForArgs }` into a flat JSON Schema.
- *
- * The Anthropic API rejects top-level `oneOf`/`anyOf`/`allOf` in tool
- * input schemas, so we advertise a single object schema:
- *   - `action` is a required string enum of all action names
- *   - every branch's properties are merged at the top level (all optional)
- * Per-action argument validation is enforced server-side by the Blueticks API.
- */
 export function actionSchemaToJsonSchema(
   actions: Record<string, z.ZodTypeAny>,
 ): ActionJsonSchema {
