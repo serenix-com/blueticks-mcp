@@ -53,6 +53,20 @@ export class BlueticksApiError extends Error {
   }
 }
 
+/**
+ * A 409 AMBIGUOUS_NUMBER, in the shape the tool defs' error mapper reads for it (numeric `code` + `data`, as the
+ * backend's own services throw it). Built as a plain BlueticksApiError it would lose the candidates.
+ */
+export class BlueticksAmbiguousNumberError extends Error {
+  readonly code = 409;
+  readonly data: { code: "AMBIGUOUS_NUMBER"; candidates: unknown[] };
+  constructor(message: string, candidates: unknown[]) {
+    super(message);
+    this.name = "BlueticksAmbiguousNumberError";
+    this.data = { code: "AMBIGUOUS_NUMBER", candidates };
+  }
+}
+
 /** A failure before any response arrived (DNS, refused, timeout). */
 export class BlueticksConnectionError extends Error {
   readonly statusCode = 503;
@@ -96,7 +110,7 @@ export function seg(value: string): string {
   return encodeURIComponent(value);
 }
 
-function errorFromBody(status: number, body: unknown, fallbackMessage: string): BlueticksApiError {
+function errorFromBody(status: number, body: unknown, fallbackMessage: string): BlueticksApiError | BlueticksAmbiguousNumberError {
   const envelope = isRecord(body) && isRecord(body.error) ? body.error : undefined;
   const code = typeof envelope?.code === "string" ? envelope.code : `http_${status}`;
   const message = typeof envelope?.message === "string" ? envelope.message : fallbackMessage;
@@ -104,6 +118,10 @@ function errorFromBody(status: number, body: unknown, fallbackMessage: string): 
     typeof envelope?.request_id === "string" ? envelope.request_id
       : typeof envelope?.requestId === "string" ? envelope.requestId
         : null;
+  const candidates = envelope?.candidates;
+  if (status === 409 && code === "AMBIGUOUS_NUMBER" && Array.isArray(candidates) && candidates.length > 0) {
+    return new BlueticksAmbiguousNumberError(message, candidates);
+  }
   const details = Array.isArray(envelope?.details) ? envelope.details : undefined;
   return new BlueticksApiError({ statusCode: status, code, message, requestId, details });
 }
@@ -143,8 +161,8 @@ export class HttpTransport {
   patch(path: string, body: unknown, query?: RequestOptions["query"]): Promise<unknown> {
     return this.request("PATCH", path, { body, query });
   }
-  put(path: string, body: unknown): Promise<unknown> {
-    return this.request("PUT", path, { body });
+  put(path: string, body: unknown, query?: RequestOptions["query"]): Promise<unknown> {
+    return this.request("PUT", path, { body, query });
   }
   delete(path: string, query?: RequestOptions["query"]): Promise<unknown> {
     return this.request("DELETE", path, { query });

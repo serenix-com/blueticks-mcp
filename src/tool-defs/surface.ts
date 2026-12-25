@@ -153,7 +153,7 @@ export interface BlueticksChatsApi {
   batchMessageAcks(body: { message_keys: string[] }): Promise<unknown>;
   listParticipants(
     chatId: string,
-    opts?: { engine?: 'gateway' | 'regular'; engine_id?: string },
+    opts?: { engine?: 'gateway' | 'regular'; engine_id?: string; number?: string },
   ): Promise<unknown>;
   loadOlderMessages(
     chatId: string,
@@ -179,23 +179,25 @@ export interface BlueticksEnginesApi {
 export interface BlueticksGroupsApi {
   get(
     groupId: string,
-    opts?: { signal?: AbortSignal; include?: string[] },
+    opts?: { signal?: AbortSignal; include?: string[]; engine?: string; engine_id?: string; number?: string },
   ): Promise<unknown>;
-  create(body: { name: string; participants: string[] }): Promise<unknown>;
+  create(body: { name: string; participants: string[] }, target?: { engine?: string; engine_id?: string; number?: string }): Promise<unknown>;
   update(
     groupId: string,
     body: {
       name?: string;
       settings?: { announce?: boolean; restrict?: boolean };
     },
+    target?: { engine?: string; engine_id?: string; number?: string },
   ): Promise<unknown>;
   leave(groupId: string, target?: { engine?: string; engine_id?: string; number?: string }): Promise<unknown>;
-  getPicture(groupId: string): Promise<unknown>;
+  getPicture(groupId: string, target?: { engine?: string; engine_id?: string; number?: string }): Promise<unknown>;
   setPicture(
     groupId: string,
     body: { url?: string; fileDataUrl?: string; fileMimeType?: string },
+    target?: { engine?: string; engine_id?: string; number?: string },
   ): Promise<unknown>;
-  removePicture(groupId: string): Promise<unknown>;
+  removePicture(groupId: string, target?: { engine?: string; engine_id?: string; number?: string }): Promise<unknown>;
 }
 
 export interface BlueticksMessagesApi {
