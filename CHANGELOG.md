@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.6
+
+- Adds the hosted actions that `/v1` can serve: `chats_read inbox` (with its label actions), `contacts common_groups`, `scheduled_messages_write create_upload` with `file_id` and `cancel_if_replied`, and `webhooks test`. Tool definitions re-synced from the backend (serenix-com/Blueticks#1626).
+- `tasks create_task` without `board_id` goes on your only board, as hosted does.
+- Still hosted-only: `chats resolve_identity`, `agent_messages`, `agents`, `agent_schedules`.
+
 ## 1.4.5
 
 - Fix: `campaigns` create sends `from`, so a campaign goes out from the number you name instead of the default connection (serenix-com/Blueticks#1634, #28).

@@ -112,7 +112,7 @@ export interface SendTargetsOutcome {
 
 // --- services/assistant-gap/categories.ts -----------------------------------
 export const ASSISTANT_GAP_CATEGORIES = [
-  "media_unsupported", "builder_needed", "tool_unavailable", "integration_missing",
+  "media_unsupported", "builder_needed", "tool_unavailable", "integration_missing", "capability_missing",
 ] as const;
 export type AssistantGapCategory = (typeof ASSISTANT_GAP_CATEGORIES)[number];
 

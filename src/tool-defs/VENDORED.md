@@ -20,7 +20,7 @@ The script copies `src/mcp-tool-defs`, plus `src/mcp/tools/{default-descriptions
 that point outside the tool-defs onto `backend-shims.ts`, applies the strict-typing fixes, and fails
 if any outside import is left.
 
-Last synced from backend `prod` commit `e20a96bff` (#2106 chat writes and contacts list selector, #2102 groups leave selector).
+Last synced from backend `prod` commit `e6412a82b` (#1626: chats `inbox`, contacts `common_groups`, scheduled_messages `create_upload`, webhooks `test`).
 
 The tools call the `BlueticksSurface` interface (`surface.ts`). Here it is implemented by
 `src/http/surface.ts` over the `/v1` routes, mirroring the backend's in-process adapter

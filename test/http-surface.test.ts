@@ -210,4 +210,25 @@ describe("tasks stay on the user's UI boards", () => {
     expect(result.isError).toBeFalsy();
     expect(seen.find((r) => r.path === "/v1/boards/b1/items")?.query).toMatchObject({ status: ["Open"] });
   });
+
+  it("create_task without board_id goes on the only UI board", async () => {
+    const { result, seen } = await call("tasks", { action: "create_task", text: "call back" }, [
+      { method: "GET", path: "/v1/boards", body: { data: [{ board_id: "m1", agent_managed: true }, { board_id: "b1", agent_managed: false }], total: 2 } },
+      { method: "POST", path: "/v1/boards/b1/items", body: { id: "t1" } },
+    ]);
+    expect(result.isError).toBeFalsy();
+    expect(seen.find((r) => r.method === "POST")?.path).toBe("/v1/boards/b1/items");
+  });
+
+  it.each([
+    ["several boards", [{ board_id: "b1", agent_managed: false }, { board_id: "b2", agent_managed: false }], "several boards"],
+    ["no board", [{ board_id: "m1", agent_managed: true }], "Blueticks web app"],
+  ])("create_task without board_id is refused with %s", async (_, data, why) => {
+    const { result, seen, text } = await call("tasks", { action: "create_task", text: "call back" }, [
+      { method: "GET", path: "/v1/boards", body: { data, total: data.length } },
+    ]);
+    expect(result.isError).toBe(true);
+    expect(text).toContain(why);
+    expect(seen.some((r) => r.method === "POST")).toBe(false);
+  });
 });

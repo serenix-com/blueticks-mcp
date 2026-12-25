@@ -313,6 +313,29 @@ function tasks(http: HttpTransport): BlueticksTasksApi {
     return board;
   };
 
+  // Hosted opens a first board for an owner with none; /v1 can only create agent memory boards, so this says so.
+  const onlyUiBoardId = async (): Promise<string> => {
+    const ids: string[] = [];
+    let skip = 0;
+    for (;;) {
+      const page = await http.get("/v1/boards", { limit: 100, skip });
+      const data: unknown[] = isRecord(page) && Array.isArray(page.data) ? page.data : [];
+      for (const b of data) if (isRecord(b) && b.agent_managed === false && typeof b.board_id === "string") ids.push(b.board_id);
+      skip += data.length;
+      if (ids.length > 1 || data.length === 0 || !isRecord(page) || typeof page.total !== "number" || skip >= page.total) break;
+    }
+    const [only, second] = ids;
+    if (only !== undefined && second === undefined) return only;
+    throw new BlueticksApiError({
+      statusCode: 400,
+      code: "bad_request",
+      message: only === undefined
+        ? "There is no task board yet: open one in the Blueticks web app, then retry."
+        : "There are several boards: pass board_id (list_boards shows them).",
+      requestId: null,
+    });
+  };
+
   return {
     listBoards: async ({ limit, offset }) => {
       const page = await http.get("/v1/boards", compact({ limit, skip: offset }));
@@ -325,8 +348,9 @@ function tasks(http: HttpTransport): BlueticksTasksApi {
       return http.get(`/v1/boards/${seg(boardId)}/items`, compact({ status, updated_since, limit, skip: offset }));
     },
     createTask: async (boardId, body) => {
-      await requireUiBoard(boardId);
-      return http.post(`/v1/boards/${seg(boardId)}/items`, body);
+      if (boardId !== undefined) await requireUiBoard(boardId);
+      const target = boardId ?? (await onlyUiBoardId());
+      return http.post(`/v1/boards/${seg(target)}/items`, body);
     },
     updateTask: async (boardId, taskId, body) => {
       await requireUiBoard(boardId);
